@@ -53,9 +53,22 @@ from oxyz._record_union import UnionPlan, members_of, union_plan
 from oxyz._schema_spec import SchemaSpec
 
 if TYPE_CHECKING:
+    from typing import Protocol
+
     from quantype.systems import UnitSystem
 
     from oxyz import _record_fields
+
+    class _ClassKey[T](Protocol):
+        """A specifier read from its class, matched covariantly in its value type."""
+
+        def __get__(self, instance: object, owner: type, /) -> T: ...
+
+    class _Stacks[B](Protocol):
+        """A quantype quantity, whose `to_numpy()` gives its batch form."""
+
+        def to_numpy(self) -> B: ...
+
 else:
     _record_fields = Deferred("oxyz._record_fields")
 
@@ -617,6 +630,8 @@ class RecordBatch[R: Record](FrameLayout, metaclass=RecordBatchMeta):
     def __getitem__(self, key: Column[list[list[str]] | None]) -> list[list[str]]: ...
     @overload
     def __getitem__(self, key: Column[list[list[str]]]) -> list[list[str]]: ...
+    @overload
+    def __getitem__[B](self, key: _ClassKey[_Stacks[B] | None]) -> B: ...
     @overload
     def __getitem__(self, key: FieldSpec[Any]) -> Any: ...  # noqa: ANN401 — a value type outside the batch-form table
     @overload
