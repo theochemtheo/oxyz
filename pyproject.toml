@@ -116,6 +116,7 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["ALL"]
+preview = true
 ignore = [
     "COM812",  # trailing commas are the formatter's business, not the linter's
     "ISC001",  # ditto: single-line implicit string concatenation
@@ -124,10 +125,25 @@ ignore = [
     "TRY003",  # the message at the raise site is the error's documentation
     "EM101",   # ditto: a literal there reads better than a name bound above it
     "EM102",   # ditto, for f-strings
+    "DOC201",  # docstrings stay terse; full Returns/Yields/Raises sections are not required
+    "DOC402",  # ditto
+    "DOC501",  # ditto
+    "DOC502",  # documented errors are often raised further down the call chain, or by Rust
+    "PLR6301", # flags base-class hooks that subclasses override, and IO protocol methods
+    "PLR6201", # a set raises TypeError on unhashable input that validation would report
+    "PLC2801", # object.__setattr__ is how frozen dataclasses set their fields
+    "RUF069",  # exact float equality is the contract of a lossless reader
+    "PLC1901", # `== ""` is more precise than falsiness, which also accepts None
+    "FURB118", # a lambda reads more plainly than operator.itemgetter
+    "FURB140", # a generator reads more plainly than itertools.starmap
+    "RUF105",  # `noqa` is kept over Ruff's own suppression syntax
+    "RUF201",  # rule codes are kept in selectors; the comments name them
+    "S4",      # import-level warnings; the call-site S rules cover actual use
 ]
 
 [tool.ruff.lint.pylint]
 max-args = 8
+allow-dunder-method-names = ["_repr_html_"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 12
@@ -137,7 +153,7 @@ convention = "numpy"
 
 [tool.ruff.lint.per-file-ignores]
 # FBT: the _rust extension's PyO3 signatures take their flags positionally.
-"tests/**" = ["ANN", "S", "PLR2004", "SLF001", "ARG", "PT011", "D", "FBT"]
+"tests/**" = ["ANN", "S", "PLR2004", "SLF001", "PLC2701", "ARG", "PT011", "D", "FBT"]
 "src/oxyz/_cli.py" = ["T201"]
 # obstore is loosely typed.
 "src/oxyz/_remote.py" = ["ANN401"]
@@ -156,8 +172,10 @@ convention = "numpy"
     "D",
     "ARG",
     "SLF001",
+    "PLC2701",
     "FBT",
     "PLR2004",
+    "PLR0914",
 ]
 "scripts/**" = ["T20", "INP", "D"]
 "examples/**" = ["T20", "INP", "D"]

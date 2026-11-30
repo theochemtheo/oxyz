@@ -18,6 +18,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   first use; a missing dependency still raises at import with the install
   hint. Earlier Pythons import eagerly as before.
 
+### Fixed
+
+- Schema files are read and written as UTF-8 on every platform. `SchemaSpec`
+  `from_file`/`to_file` and `oxyz scan --emit-schema`/`oxyz freeze` used the
+  locale encoding, so on Windows a YAML schema naming a non-ASCII field could
+  fail to write, or be misread on another platform.
+
 ## [1.5.0] - 2026-11-27
 
 ### Added

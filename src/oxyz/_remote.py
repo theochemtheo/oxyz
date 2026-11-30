@@ -89,7 +89,7 @@ class _HfRepoKind(StrEnum):
 
     @property
     def prefix(self) -> str:
-        """Return the URL path prefix: empty for a model, `<kind>/` otherwise."""
+        """The URL path prefix: empty for a model, `<kind>/` otherwise."""
         return "" if self is _HfRepoKind.MODEL else f"{self}/"
 
 
@@ -292,8 +292,8 @@ def _build_store(bucket_url: str, storage_options: StorageOptions | None) -> Any
     client: dict[str, Any] = {k: raw.pop(k) for k in _CLIENT_CONFIG_KEYS if k in raw}
     # Any: obstore's overloads reject a plain dict that works at runtime.
     cfg: Any = raw
-    _from_url: Any = from_url
-    return _from_url(
+    untyped_from_url: Any = from_url
+    return untyped_from_url(
         bucket_url,
         config=cfg or None,
         client_options=client or None,

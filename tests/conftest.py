@@ -26,8 +26,7 @@ def s3_server():
     server = moto_server.ThreadedMotoServer(ip_address="127.0.0.1", port=0)
     server.start()
     host, port = server.get_host_and_port()
-    endpoint = f"http://{host}:{port}"
-    yield endpoint
+    yield f"http://{host}:{port}"
     server.stop()
 
 

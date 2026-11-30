@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -30,6 +32,32 @@ def test_serialization_from_to_pairs_are_symmetric(tmp_path: Path) -> None:
         assert SchemaSpec.from_file(path) == spec
     # The old name is gone.
     assert not hasattr(SchemaSpec, "from_yaml_text")
+
+
+@pytest.mark.parametrize("ext", ["json", "yaml"])
+def test_schema_files_are_utf8_whatever_the_locale(ext: str, tmp_path: Path) -> None:
+    data = tmp_path / "data.xyz"
+    data.write_text(
+        "1\nProperties=species:S:1:pos:R:3 énergie=1.5\nH 0 0 0\n", encoding="utf-8"
+    )
+    emitted, written = tmp_path / f"emitted.{ext}", tmp_path / f"written.{ext}"
+    code = f"""
+from oxyz._cli import main
+from oxyz._schema_spec import SchemaSpec
+assert main(["scan", {str(data)!r}, "--emit-schema", {str(emitted)!r}]) == 0
+spec = SchemaSpec.from_file({str(emitted)!r})
+spec.to_file({str(written)!r})
+assert SchemaSpec.from_file({str(written)!r}) == spec
+"""
+    subprocess.run(
+        [
+            sys.executable,
+            *("-X", "warn_default_encoding", "-W", "error::EncodingWarning"),
+            *("-c", code),
+        ],
+        check=True,
+    )
+    assert "énergie" in SchemaSpec.from_file(written).to_dict()["metadata"]
 
 
 def test_to_file_rejects_toml(tmp_path: Path) -> None:

@@ -374,7 +374,7 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
         """
         path = Path(path)
         suffix = path.suffix.lower()
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         if suffix == ".json":
             return cls.from_json(text)
         if suffix in (".yaml", ".yml"):
@@ -444,9 +444,9 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
         path = Path(path)
         suffix = path.suffix.lower()
         if suffix == ".json":
-            path.write_text(self.to_json())
+            path.write_text(self.to_json(), encoding="utf-8")
         elif suffix in (".yaml", ".yml"):
-            path.write_text(self.to_yaml())
+            path.write_text(self.to_yaml(), encoding="utf-8")
         else:
             raise ValueError(
                 f"cannot write a schema to a {suffix!r} file; use .json, .yaml, "
