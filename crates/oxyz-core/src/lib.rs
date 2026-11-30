@@ -12,9 +12,9 @@ pub use decode::{
     ALL_MEMBERS, ByteSource, Codec, Compression, DecodedReader, TarInner, detect_codec_name,
     is_compressed, open_decoded, wrap_stream, wrap_tar, wrap_zip,
 };
-#[cfg(feature = "parallel")]
-pub use encode::write_frames_parallel;
 pub use encode::{FrameSink, write_frame, write_frames};
+#[cfg(feature = "parallel")]
+pub use encode::{write_frames_parallel, write_frames_parallel_to_writer};
 pub use extxyz::{
     BatchIter, BatchIterProjected, ExtxyzError, FrameIter, IndexedFrames, ProjectedBatch,
     infer_schema, infer_schema_from, iter_batches, iter_batches_from, iter_batches_projected_from,

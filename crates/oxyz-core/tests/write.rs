@@ -14,6 +14,7 @@ use std::{
 use oxyz_core::{
     Column, ColumnData, Compression, ExtxyzError, Frame, FrameSink, Value, iter_frames_from,
     open_decoded, read_frames, write_frames, write_frames_parallel,
+    write_frames_parallel_to_writer,
 };
 use proptest::prelude::*;
 
@@ -436,6 +437,26 @@ fn from_writer_gzip_matches_file_bytes() {
         stream_bytes(Compression::Gzip, Some(6)),
         file_bytes("out.extxyz.gz", Compression::Gzip, Some(6))
     );
+}
+
+#[test]
+fn rejected_parallel_gzip_write_leaves_sink_untouched() {
+    let shared = SharedVec::default();
+    let mut frames = sample_frames();
+    frames[1].columns.retain(|column| column.name != "pos");
+    let err = write_frames_parallel_to_writer(
+        Box::new(shared.clone()),
+        &frames,
+        Compression::Gzip,
+        None,
+        Some(2),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        ExtxyzError::MissingRequiredColumn { name: "pos" }
+    ));
+    assert!(shared.0.lock().unwrap().is_empty());
 }
 
 #[test]

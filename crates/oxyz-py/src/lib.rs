@@ -22,7 +22,7 @@ use oxyz_core::schema::{ColumnSchema, MetadataSchema, Schema, ValueType};
 use oxyz_core::{
     Batch, ByteSource, Codec, Column, ColumnData, ColumnKind, Compression, DecodedReader,
     ExtxyzError, Frame, FrameSink, TarInner, Value, detect_codec_name, open_decoded, wrap_stream,
-    wrap_tar, wrap_zip, write_frames, write_frames_parallel,
+    wrap_tar, wrap_zip, write_frames, write_frames_parallel, write_frames_parallel_to_writer,
 };
 
 /// Map the Python `compression` string to the core selector; tar spellings
@@ -1173,15 +1173,15 @@ fn write_stream(
         .map(pydict_to_frame)
         .collect::<PyResult<Vec<_>>>()?;
     let state = PyWriteState::new(stream);
-    let sink = PyWriteSink::new(py, &state, text)?;
-    let mut out =
-        FrameSink::from_writer(Box::new(sink), compression, level).map_err(extxyz_error_to_py)?;
+    let sink = Box::new(PyWriteSink::new(py, &state, text)?);
     py.detach(|| {
-        match threads {
-            Some(1) => frames.iter().try_for_each(|frame| out.write(frame))?,
-            _ => out.write_batch_parallel(&frames, threads)?,
+        if threads == Some(1) {
+            let mut out = FrameSink::from_writer(sink, compression, level)?;
+            frames.iter().try_for_each(|frame| out.write(frame))?;
+            out.finish()
+        } else {
+            write_frames_parallel_to_writer(sink, &frames, compression, level, threads)
         }
-        out.finish()
     })
     .map_err(extxyz_error_to_py)
 }

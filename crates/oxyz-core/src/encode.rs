@@ -46,8 +46,34 @@ pub fn write_frames_parallel(
     append: bool,
     threads: Option<usize>,
 ) -> Result<()> {
+    write_frames_parallel_with(frames, threads, || {
+        FrameSink::create(path, compression, level, append)
+    })
+}
+
+/// Serialise frames in parallel before writing to `raw`. Invalid frames leave
+/// the destination untouched, including when using gzip.
+#[cfg(feature = "parallel")]
+pub fn write_frames_parallel_to_writer(
+    raw: Box<dyn Write + Send + Sync>,
+    frames: &[Frame],
+    compression: Compression,
+    level: Option<i32>,
+    threads: Option<usize>,
+) -> Result<()> {
+    write_frames_parallel_with(frames, threads, || {
+        FrameSink::from_writer(raw, compression, level)
+    })
+}
+
+#[cfg(feature = "parallel")]
+fn write_frames_parallel_with(
+    frames: &[Frame],
+    threads: Option<usize>,
+    open: impl FnOnce() -> Result<FrameSink>,
+) -> Result<()> {
     let buffers = serialise_parallel(frames, threads)?;
-    let mut sink = FrameSink::create(path, compression, level, append)?;
+    let mut sink = open()?;
     for buf in &buffers {
         sink.write_serialized(buf)?;
     }
