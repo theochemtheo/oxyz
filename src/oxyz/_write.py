@@ -152,10 +152,9 @@ class Writer:
             self._inner = _rust.FrameWriter.to_stream(
                 path, text, compression, level, batch
             )
-            self._path = repr(path)
         else:
             self._inner = _rust.FrameWriter(target, compression, level, append, batch)
-            self._path = repr(target)
+        self._target_repr = repr(path if target is None else target)
         options = {
             "append": (append, False),
             "compression": (compression, "infer"),
@@ -174,7 +173,7 @@ class Writer:
         """Name the file, its non-default options, and progress so far."""
         closed = ", closed=True" if self._closed else ""
         return (
-            f"Writer({self._path}{self._options}, "
+            f"Writer({self._target_repr}{self._options}, "
             f"frames_written={self._frames_written}{closed})"
         )
 
