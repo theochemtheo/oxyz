@@ -9,6 +9,7 @@ import gzip
 import importlib.util
 import io
 import sys
+import tempfile
 import weakref
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -687,6 +688,86 @@ def test_writer_close_flushes_the_stream() -> None:
     assert stream.flushes == 0
     writer.close()
     assert stream.flushes == 1
+
+
+def test_spooled_text_file_gets_str(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    with tempfile.SpooledTemporaryFile(mode="w+", encoding="utf-8") as stream:
+        oxyz.write(stream, frames)
+        stream.seek(0)
+        assert stream.read() == written_text(frames, tmp_path)
+
+
+def test_named_text_temp_file_gets_str(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    with tempfile.NamedTemporaryFile("w+", encoding="utf-8") as stream:
+        oxyz.write(stream, frames)
+        stream.seek(0)
+        assert stream.read() == written_text(frames, tmp_path)
+
+
+class TextSink:
+    """A duck-typed stream that accepts only `str`."""
+
+    def __init__(self) -> None:
+        self.chunks: list[str] = []
+
+    def write(self, s: str) -> int:
+        assert isinstance(s, str)
+        self.chunks.append(s)
+        return len(s)
+
+
+class TextSinkWithEncoding(TextSink):
+    encoding = "utf-8"
+
+
+class TextSinkWithMode(TextSink):
+    mode = "w"
+
+
+@pytest.mark.parametrize("sink_type", [TextSinkWithEncoding, TextSinkWithMode])
+def test_duck_typed_stream_with_text_hint_gets_str(
+    sink_type: type[TextSink], tmp_path: Path
+) -> None:
+    frames = oxyz.read(WATER)
+    sink = sink_type()
+    oxyz.write(sink, frames)
+    assert "".join(sink.chunks) == written_text(frames, tmp_path)
+
+
+class UntypedSink:
+    def __init__(self) -> None:
+        self.chunks: list[object] = []
+
+    def write(self, b: object) -> None:
+        self.chunks.append(b)
+
+
+def test_duck_typed_stream_without_hints_gets_bytes(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    sink = UntypedSink()
+    oxyz.write(sink, frames)
+    assert all(type(chunk) is bytes for chunk in sink.chunks)
+    assert b"".join(cast("list[bytes]", sink.chunks)) == (
+        written_text(frames, tmp_path).encode()
+    )
+
+
+class BytesIOWithEncoding(io.BytesIO):
+    encoding = "utf-8"
+
+
+def test_binary_file_with_encoding_attr_gets_bytes(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    stream = BytesIOWithEncoding()
+    oxyz.write(stream, frames)
+    assert stream.getvalue() == written_text(frames, tmp_path).encode()
+
+
+def test_gzip_to_duck_typed_text_stream_is_rejected() -> None:
+    with pytest.raises(ValueError, match="binary stream"):
+        oxyz.write(TextSinkWithEncoding(), oxyz.read(WATER), compression="gzip")
 
 
 def test_append_with_stream_is_rejected() -> None:

@@ -14,8 +14,6 @@ from oxyz._convert import FieldError
 from oxyz._frames import ColumnValues, Compression, Frame, MetadataValue
 
 if TYPE_CHECKING:
-    from typing import TextIO
-
     from _typeshed import SupportsWrite
     from ase import Atoms
 
@@ -27,7 +25,7 @@ __all__ = ["Writable", "Writer", "write"]
 
 
 def write(
-    path: str | os.PathLike[str] | io.TextIOBase | TextIO | SupportsWrite[bytes],
+    path: str | os.PathLike[str] | SupportsWrite[str] | SupportsWrite[bytes],
     obj: Writable | Iterable[Writable],
     *,
     append: bool = False,
@@ -48,11 +46,12 @@ def write(
         Output location. The codec follows the extension (`.xyz`, `.extxyz`,
         `.gz`, `.zip`, `.tar`, `.tar.gz`) unless `compression` overrides it.
         `"-"` writes to stdout. An object with a `write` method is a stream,
-        written from its current position: a text stream (`io.TextIOBase`,
-        such as `io.StringIO` or `sys.stdout`) is sent `str`, any other is
-        sent `bytes`. A stream is written plain unless `compression="gzip"`,
-        which needs a binary stream; archives need a path. The stream is
-        flushed but never closed.
+        written from its current position. It is sent `str` if it is an
+        `io.TextIOBase` (such as `io.StringIO` or `sys.stdout`), or if it is
+        not a binary `io` stream and has an `encoding` or a text `mode`;
+        any other stream is sent `bytes`. A stream is written plain unless
+        `compression="gzip"`, which needs a binary stream; archives need a
+        path. The stream is flushed but never closed.
     obj : Writable or iterable of Writable
         A single `Frame`/`ase.Atoms`, or an iterable mixing them.
     append : bool, optional
@@ -118,7 +117,7 @@ class Writer:
 
     def __init__(
         self,
-        path: str | os.PathLike[str] | io.TextIOBase | TextIO | SupportsWrite[bytes],
+        path: str | os.PathLike[str] | SupportsWrite[str] | SupportsWrite[bytes],
         *,
         append: bool = False,
         compression: Compression = "infer",
@@ -226,10 +225,20 @@ def _check_stream_options(
         raise ValueError(
             "append applies to paths; a stream is written at its current position"
         )
-    text = isinstance(stream, io.TextIOBase)
+    text = _is_text_stream(stream)
     if text and compression == "gzip":
         raise ValueError("compressed output needs a binary stream, not a text stream")
     return text
+
+
+def _is_text_stream(stream: object) -> bool:
+    """Whether `stream` takes `str`: a text stream, or an unknown one hinting text."""
+    if isinstance(stream, io.TextIOBase):
+        return True
+    if isinstance(stream, (io.BufferedIOBase, io.RawIOBase)):
+        return False
+    mode = getattr(stream, "mode", None)
+    return hasattr(stream, "encoding") or (isinstance(mode, str) and "b" not in mode)
 
 
 def _items(obj: Writable | Iterable[Writable]) -> list[Writable]:
