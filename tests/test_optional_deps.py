@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from oxyz._optional import require
+
 if TYPE_CHECKING:
     from collections.abc import Generator
     from importlib.machinery import ModuleSpec
@@ -87,7 +89,25 @@ def test_missing_dependency_raises_with_the_install_hint(
     assert type(error) is ImportError
     assert module in str(error)
     assert extra in str(error)
-    assert error.__cause__ is not None
+    assert error.name is not None
+    assert error.name.partition(".")[0] in roots
+
+
+@pytest.mark.parametrize("missing", ["oxyz_absent", "oxyz_absent.sub"])
+def test_require_names_a_module_that_is_not_installed(missing: str) -> None:
+    with pytest.raises(ImportError, match="install it") as excinfo:
+        require(("numpy", missing), "install it")
+    assert excinfo.value.name == missing
+
+
+def test_require_finds_without_importing() -> None:
+    saved = sys.modules.pop("tomllib", None)
+    try:
+        require(("tomllib",), "unused")
+        assert "tomllib" not in sys.modules
+    finally:
+        if saved is not None:
+            sys.modules["tomllib"] = saved
 
 
 @pytest.mark.parametrize(

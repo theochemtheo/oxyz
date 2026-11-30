@@ -1,9 +1,11 @@
 """Torch helpers shared by `oxyz.metatomic` and `oxyz.torch_sim`.
 
-Imports torch eagerly: it is only reached after a target's guarded import.
+Only reached after a target's `require` has found torch.
 """
 
 from __future__ import annotations
+
+__lazy_modules__ = ["torch"]
 
 from typing import TYPE_CHECKING
 

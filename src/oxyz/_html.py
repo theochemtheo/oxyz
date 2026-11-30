@@ -6,6 +6,8 @@ bounded, formatted independently of numpy's print options, and escaped.
 
 from __future__ import annotations
 
+__lazy_modules__ = ["html"]
+
 import html
 from typing import TYPE_CHECKING, Any, cast
 

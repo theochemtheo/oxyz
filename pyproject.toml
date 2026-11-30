@@ -141,8 +141,9 @@ convention = "numpy"
 "src/oxyz/_cli.py" = ["T201"]
 # obstore is loosely typed.
 "src/oxyz/_remote.py" = ["ANN401"]
-# `format` mirrors ase.io.read's signature.
-"src/oxyz/ase.py" = ["A002"]
+# `format` mirrors ase.io.read's signature. E402: imports follow `require`.
+"src/oxyz/ase.py" = ["A002", "E402"]
+"src/oxyz/{metatomic,torch_sim}.py" = ["E402"]
 "**/*.pyi" = ["PYI021", "D"]
 "benchmarks/**" = [
     "ANN",

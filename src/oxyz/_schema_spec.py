@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+__lazy_modules__ = ["json", "tomllib", "yaml"]
+
 import json
 import tomllib
 from dataclasses import dataclass
