@@ -10,8 +10,8 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `oxyz.write` and `oxyz.Writer` accept a writable stream in place of a path,
   such as `io.StringIO`, `io.BytesIO` or an open file. A text stream receives
-  `str`, including a duck-typed one with an `encoding` or a text `mode`, and
-  any other stream `bytes`; `compression="gzip"` works on a binary
+  `str`, including a duck-typed one with a text `mode` or, lacking a `mode`,
+  an `encoding`, and any other stream `bytes`; `compression="gzip"` works on a binary
   stream. oxyz flushes the stream but never closes it. Archives need a path,
   and `append=True` is rejected.
 

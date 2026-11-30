@@ -50,10 +50,10 @@ def write(
         `"-"` writes to stdout. An object with a `write` method is a stream,
         written from its current position. It is sent `str` if it is an
         `io.TextIOBase` (such as `io.StringIO` or `sys.stdout`), or if it is
-        not a binary `io` stream and has an `encoding` or a text `mode`;
-        any other stream is sent `bytes`. A stream is written plain unless
-        `compression="gzip"`, which needs a binary stream; archives need a
-        path. The stream is flushed but never closed.
+        not a binary `io` stream and has a text `mode` or, lacking a `mode`,
+        an `encoding`; any other stream is sent `bytes`. A stream is written
+        plain unless `compression="gzip"`, which needs a binary stream;
+        archives need a path. The stream is flushed but never closed.
     obj : Writable or iterable of Writable
         A single `Frame`/`ase.Atoms`, or an iterable mixing them.
     append : bool, optional
@@ -251,7 +251,9 @@ def _is_text_stream(stream: object) -> bool:
     if isinstance(stream, (io.BufferedIOBase, io.RawIOBase)):
         return False
     mode = getattr(stream, "mode", None)
-    return hasattr(stream, "encoding") or (isinstance(mode, str) and "b" not in mode)
+    if isinstance(mode, str):
+        return "b" not in mode
+    return getattr(stream, "encoding", None) is not None
 
 
 def _items(obj: Writable | Iterable[Writable]) -> list[Writable]:

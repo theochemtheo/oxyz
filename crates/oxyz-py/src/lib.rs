@@ -1255,6 +1255,12 @@ impl PyWriteState {
             return Ok(());
         };
         let error = failure.error.bind(py);
+        // Inside the handler for this same exception (a `finally` that calls
+        // `close`), its traceback still names the failing call; keep it.
+        let handled = py.import("sys")?.call_method0("exception")?;
+        if handled.is(error) {
+            return Err(PyErr::from_value(error.clone().into_any()));
+        }
         error.setattr(
             "__traceback__",
             failure

@@ -408,6 +408,22 @@ def test_writer_context_keeps_the_stream_exception(batch: int | None) -> None:
     assert excinfo.value is stream.error
 
 
+def write_then_close_in_finally(writer: oxyz.Writer, frames: list[Frame]) -> None:
+    try:
+        writer.write(frames)
+    finally:
+        writer.close()
+
+
+def test_close_in_finally_keeps_the_failing_write_in_the_traceback() -> None:
+    writer = oxyz.Writer(RaisesOnWrite())
+    with pytest.raises(ValueError, match="stream refused") as excinfo:
+        write_then_close_in_finally(writer, oxyz.read(WATER) * 200)
+    names = [f.name for f in traceback.extract_tb(excinfo.value.__traceback__)]
+    assert names[-2:] == ["write", "write"]
+    assert "close" in names
+
+
 @pytest.mark.parametrize("batch", [None, 2])
 def test_writer_context_traceback_points_at_the_failing_write(
     batch: int | None,
@@ -848,6 +864,31 @@ def test_duck_typed_stream_without_hints_gets_bytes(tmp_path: Path) -> None:
     assert b"".join(cast("list[bytes]", sink.chunks)) == (
         written_text(frames, tmp_path).encode()
     )
+
+
+class BinaryModeSinkWithNoneEncoding(UntypedSink):
+    encoding = None
+    mode = "wb"
+
+
+def test_binary_mode_wins_over_encoding_attr(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    sink = BinaryModeSinkWithNoneEncoding()
+    oxyz.write(sink, frames)
+    assert all(type(chunk) is bytes for chunk in sink.chunks)
+    assert b"".join(cast("list[bytes]", sink.chunks)) == (
+        written_text(frames, tmp_path).encode()
+    )
+
+
+class UntypedSinkWithNoneEncoding(UntypedSink):
+    encoding = None
+
+
+def test_none_encoding_without_mode_gets_bytes() -> None:
+    sink = UntypedSinkWithNoneEncoding()
+    oxyz.write(sink, oxyz.read(WATER))
+    assert all(type(chunk) is bytes for chunk in sink.chunks)
 
 
 class BytesIOWithEncoding(io.BytesIO):

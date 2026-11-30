@@ -187,8 +187,9 @@ for codec in ("zip", "tar", "tar.gz"):
 method in place of a path. If the stream has a `flush` method, it must also
 be synchronous. Output starts at the stream's current position. A text stream
 receives `str`: an `io.TextIOBase`, such as `io.StringIO` or a file opened with
-`"w"`, or any stream that is not a binary `io` stream and has an `encoding` or
-a text `mode`, such as a text-mode `tempfile.SpooledTemporaryFile`. Any other
+`"w"`, or any stream that is not a binary `io` stream and has a text `mode` or,
+lacking a `mode`, an `encoding`, such as a text-mode
+`tempfile.SpooledTemporaryFile`. Any other
 stream receives `bytes`. A text stream encodes with its own
 encoding, so open a file with `encoding="utf-8"` to match what a path gets.
 oxyz flushes the stream when it finishes but never closes it, and an exception
