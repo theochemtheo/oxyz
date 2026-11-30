@@ -10,6 +10,7 @@ Rows are oxyz-only.
 
 from __future__ import annotations
 
+import io
 from pathlib import Path
 
 import pytest
@@ -66,9 +67,29 @@ def oxyz_write_with(threads: int, suffix: str):
     return write
 
 
+def oxyz_write_fileobj(threads: int):
+    @row("extxyz", "serial" if threads == 1 else "parallel", threads=threads)
+    def write(frames: list[Frame], out: Path) -> None:
+        with out.with_suffix(".extxyz").open("wb") as stream:
+            oxyz.write(stream, frames, threads=threads)
+
+    return write
+
+
+def oxyz_write_bytesio(threads: int):
+    @row("extxyz", "serial" if threads == 1 else "parallel", threads=threads)
+    def write(frames: list[Frame], out: Path) -> None:
+        oxyz.write(io.BytesIO(), frames, threads=threads)
+
+    return write
+
+
 PLAIN = [
     pytest.param(oxyz_write_with(t, "extxyz"), id=f"oxyz-{t}t") for t in THREAD_SWEEP
 ]
+STREAM = [
+    pytest.param(oxyz_write_fileobj(t), id=f"oxyz-fileobj-{t}t") for t in THREAD_SWEEP
+] + [pytest.param(oxyz_write_bytesio(t), id=f"oxyz-bytesio-{t}t") for t in THREAD_SWEEP]
 GZIP = [
     pytest.param(oxyz_write_with(t, "extxyz.gz"), id=f"oxyz-gz-{t}t")
     for t in THREAD_SWEEP
@@ -76,19 +97,19 @@ GZIP = [
 
 
 @pytest.mark.benchmark(group="write_all/many_small_frames")
-@pytest.mark.parametrize("write", PLAIN)
+@pytest.mark.parametrize("write", [*PLAIN, *STREAM])
 def test_write_many_small_frames(benchmark, write, small_corpus, tmp_path):
     run(benchmark, write, small_corpus, tmp_path / "out")
 
 
 @pytest.mark.benchmark(group="write_all/metadata_heavy")
-@pytest.mark.parametrize("write", PLAIN)
+@pytest.mark.parametrize("write", [*PLAIN, *STREAM])
 def test_write_metadata_heavy(benchmark, write, metadata_corpus, tmp_path):
     run(benchmark, write, metadata_corpus, tmp_path / "out")
 
 
 @pytest.mark.benchmark(group="write_all/large_frames")
-@pytest.mark.parametrize("write", PLAIN)
+@pytest.mark.parametrize("write", [*PLAIN, *STREAM])
 def test_write_large_frames(benchmark, write, large_corpus, tmp_path):
     run(benchmark, write, large_corpus, tmp_path / "out")
 
