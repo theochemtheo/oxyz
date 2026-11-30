@@ -315,6 +315,79 @@ def test_archive_to_stream_is_rejected(compression: Compression) -> None:
         oxyz.write(io.BytesIO(), oxyz.read(WATER), compression=compression)
 
 
+@pytest.mark.parametrize("compression", ["zip", "tar", "tar.gz"])
+def test_archive_to_text_stream_says_it_needs_a_path(compression: Compression) -> None:
+    with pytest.raises(ValueError, match="needs a file path"):
+        oxyz.write(io.StringIO(), oxyz.read(WATER), compression=compression)
+
+
+class FailsOnce(io.StringIO):
+    """A text stream whose first `write` raises; it counts every call."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+
+    def write(self, s: str) -> int:
+        self.calls += 1
+        if self.calls == 1:
+            raise OSError("disk full")
+        return len(s)
+
+
+def test_stream_is_not_written_after_it_raised_in_write() -> None:
+    stream = FailsOnce()
+    with pytest.raises(OSError, match="disk full"):
+        oxyz.write(stream, oxyz.read(WATER))
+    assert stream.calls == 1
+
+
+def test_stream_is_not_written_after_it_raised_in_writer() -> None:
+    stream = FailsOnce()
+    writer = oxyz.Writer(stream)
+    writer.write(oxyz.read(WATER))
+    with pytest.raises(OSError, match="disk full"):
+        writer.close()
+    del writer
+    assert stream.calls == 1
+
+
+@pytest.mark.parametrize("batch", [None, 2])
+def test_writer_to_stream_matches_one_shot(batch: int | None) -> None:
+    frames = oxyz.read(WATER)
+    expected = io.StringIO()
+    oxyz.write(expected, frames)
+    buf = io.StringIO()
+    with oxyz.Writer(buf, batch=batch) as writer:
+        writer.write(frames)
+    assert buf.getvalue() == expected.getvalue()
+
+
+def test_writer_leaves_stream_open() -> None:
+    frames = oxyz.read(WATER)
+    buf = io.StringIO()
+    with oxyz.Writer(buf) as writer:
+        writer.write(frames)
+    assert buf.closed is False
+    assert buf.getvalue()
+    raw = io.BytesIO()
+    writer = oxyz.Writer(raw, compression="gzip")
+    writer.write(frames)
+    writer.close()
+    assert raw.closed is False
+    assert gzip.decompress(raw.getvalue()).decode() == buf.getvalue()
+
+
+def test_writer_rejects_non_path_non_stream() -> None:
+    with pytest.raises(TypeError, match="path or a writable stream"):
+        oxyz.Writer(cast("str", 42))
+
+
+def test_writer_repr_names_the_stream() -> None:
+    buf = io.StringIO()
+    assert repr(oxyz.Writer(buf)).startswith(f"Writer({buf!r}")
+
+
 @pytest.mark.parametrize("target", [42, object(), b"out.xyz"])
 def test_non_path_non_stream_is_rejected(
     target: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

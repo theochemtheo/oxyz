@@ -6,6 +6,14 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `oxyz.write` and `oxyz.Writer` accept a writable stream in place of a path,
+  such as `io.StringIO`, `io.BytesIO` or an open file. A text stream receives
+  `str` and any other stream `bytes`; `compression="gzip"` works on a binary
+  stream. oxyz flushes the stream but never closes it. Archives need a path,
+  and `append=True` is rejected.
+
 ### Performance
 
 - On Python 3.15, `import oxyz` defers its submodules and NumPy until the
@@ -20,6 +28,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Passing `oxyz.write` or `oxyz.Writer` an argument that is neither a path nor
+  a stream raises `TypeError`. It used to create a file named after the
+  argument's `repr`.
 - Schema files are read and written as UTF-8 on every platform. `SchemaSpec`
   `from_file`/`to_file` and `oxyz scan --emit-schema`/`oxyz freeze` used the
   locale encoding, so on Windows a YAML schema naming a non-ASCII field could

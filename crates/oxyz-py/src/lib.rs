@@ -1168,11 +1168,7 @@ fn write_stream(
         .iter()
         .map(pydict_to_frame)
         .collect::<PyResult<Vec<_>>>()?;
-    let sink = PyWriteSink {
-        stream,
-        text,
-        pending: Vec::new(),
-    };
+    let sink = PyWriteSink::new(stream, text);
     let mut out =
         FrameSink::from_writer(Box::new(sink), compression, level).map_err(extxyz_error_to_py)?;
     py.detach(|| {
@@ -1187,21 +1183,48 @@ fn write_stream(
 
 /// A Python stream as a byte sink. A text sink decodes to `str`, carrying an
 /// incomplete trailing UTF-8 sequence over to the next write. A `PyErr` the
-/// stream raises travels as the inner error of the `io::Error`.
+/// stream raises travels as the inner error of the `io::Error`; after one, the
+/// sink fails without calling the stream again.
 struct PyWriteSink {
     stream: Py<PyAny>,
     text: bool,
     pending: Vec<u8>,
+    failed: bool,
+}
+
+impl PyWriteSink {
+    fn new(stream: Py<PyAny>, text: bool) -> Self {
+        PyWriteSink {
+            stream,
+            text,
+            pending: Vec::new(),
+            failed: false,
+        }
+    }
+
+    fn latch<T>(&mut self, result: PyResult<T>) -> std::io::Result<T> {
+        result.map_err(|error| {
+            self.failed = true;
+            std::io::Error::other(error)
+        })
+    }
+
+    fn check_not_failed(&self) -> std::io::Result<()> {
+        if self.failed {
+            return Err(std::io::Error::other("the stream raised earlier"));
+        }
+        Ok(())
+    }
 }
 
 impl Write for PyWriteSink {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.check_not_failed()?;
         Python::attach(|py| {
-            let stream = self.stream.bind(py);
+            let stream = self.stream.clone_ref(py).into_bound(py);
             if !self.text {
-                let written = stream
-                    .call_method1("write", (PyBytes::new(py, buf),))
-                    .map_err(std::io::Error::other)?;
+                let result = stream.call_method1("write", (PyBytes::new(py, buf),));
+                let written = self.latch(result)?;
                 // A raw binary stream may write fewer bytes; `write_all` retries the rest.
                 return Ok(match written.extract::<usize>() {
                     Ok(count) if count <= buf.len() => count,
@@ -1219,9 +1242,8 @@ impl Write for PyWriteSink {
             if valid > 0 {
                 let text = std::str::from_utf8(&self.pending[..valid])
                     .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-                stream
-                    .call_method1("write", (PyString::new(py, text),))
-                    .map_err(std::io::Error::other)?;
+                let result = stream.call_method1("write", (PyString::new(py, text),));
+                self.latch(result)?;
                 self.pending.drain(..valid);
             }
             Ok(buf.len())
@@ -1229,6 +1251,7 @@ impl Write for PyWriteSink {
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
+        self.check_not_failed()?;
         if !self.pending.is_empty() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -1236,13 +1259,15 @@ impl Write for PyWriteSink {
             ));
         }
         Python::attach(|py| {
-            let stream = self.stream.bind(py);
-            if stream.hasattr("flush").map_err(std::io::Error::other)? {
-                stream
-                    .call_method0("flush")
-                    .map_err(std::io::Error::other)?;
-            }
-            Ok(())
+            let stream = self.stream.clone_ref(py).into_bound(py);
+            let result = stream.hasattr("flush").and_then(|has| {
+                if has {
+                    stream.call_method0("flush").map(drop)
+                } else {
+                    Ok(())
+                }
+            });
+            self.latch(result)
         })
     }
 }
@@ -1275,6 +1300,31 @@ impl FrameWriter {
         let compression = parse_compression(compression)?;
         let sink =
             FrameSink::create(&path, compression, level, append).map_err(extxyz_error_to_py)?;
+        Ok(FrameWriter {
+            sink: Some(sink),
+            batch,
+            buffer: Vec::new(),
+        })
+    }
+
+    /// A writer onto a Python stream: `str` when `text`, `bytes` otherwise.
+    /// The stream is flushed on close, never closed.
+    #[staticmethod]
+    #[pyo3(signature = (stream, text, compression="infer", level=None, batch=None))]
+    fn to_stream(
+        stream: Py<PyAny>,
+        text: bool,
+        compression: &str,
+        level: Option<i32>,
+        batch: Option<usize>,
+    ) -> PyResult<Self> {
+        if batch == Some(0) {
+            return Err(PyValueError::new_err("Writer batch must be at least 1"));
+        }
+        let compression = parse_compression(compression)?;
+        let sink =
+            FrameSink::from_writer(Box::new(PyWriteSink::new(stream, text)), compression, level)
+                .map_err(extxyz_error_to_py)?;
         Ok(FrameWriter {
             sink: Some(sink),
             batch,

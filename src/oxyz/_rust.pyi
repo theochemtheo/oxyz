@@ -383,5 +383,13 @@ class FrameWriter:
         append: bool = False,
         batch: int | None = None,
     ) -> FrameWriter: ...
+    @staticmethod
+    def to_stream(
+        stream: object,
+        text: bool,
+        compression: str = "infer",
+        level: int | None = None,
+        batch: int | None = None,
+    ) -> FrameWriter: ...
     def write(self, frame: FrameData) -> None: ...
     def close(self) -> None: ...

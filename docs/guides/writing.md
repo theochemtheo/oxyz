@@ -181,6 +181,46 @@ for codec in ("zip", "tar", "tar.gz"):
         raise AssertionError(f"archive stdout was accepted: {codec}")
 ```
 
+## Write to a stream
+
+`oxyz.write` and `oxyz.Writer` accept any object with a `write` method, in place
+of a path. Output starts at the stream's current position. A text stream
+(`io.TextIOBase`, such as `io.StringIO` or a file opened with `"w"`) receives
+`str`; any other stream receives `bytes`. oxyz flushes the stream when it
+finishes but never closes it, and an exception the stream raises reaches you
+unchanged.
+
+Compression needs a binary stream, and `compression="gzip"` is the only codec a
+stream can take. Archives need a file path. `append=True` is rejected, since a
+stream is written where it stands.
+
+```python title="Write to StringIO, to gzip in BytesIO, and to an open file"
+import gzip
+import io
+
+text = io.StringIO()
+oxyz.write(text, frames)
+assert not text.closed
+
+compressed = io.BytesIO()
+with oxyz.Writer(compressed, compression="gzip") as writer:
+    for frame in frames:
+        writer.write(frame)
+assert gzip.decompress(compressed.getvalue()).decode() == text.getvalue()
+
+with Path("open.extxyz").open("w") as handle:
+    handle.write("# header\n")
+    oxyz.write(handle, frames)
+assert Path("open.extxyz").read_text().startswith("# header\n")
+
+try:
+    oxyz.write(io.StringIO(), frames, compression="gzip")
+except ValueError:
+    pass
+else:
+    raise AssertionError("compressed text stream was accepted")
+```
+
 ## What a round trip preserves
 
 The encoder uses shortest-round-trippable real values. It writes columns in

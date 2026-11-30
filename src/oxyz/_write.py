@@ -14,8 +14,6 @@ from oxyz._convert import FieldError
 from oxyz._frames import ColumnValues, Compression, Frame, MetadataValue
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from ase import Atoms
 
 # A single item `write` and `Writer.write` accept. A `type` statement keeps
@@ -34,7 +32,7 @@ def write(
     level: int | None = None,
     threads: int | None = None,
 ) -> None:
-    """Write frames to a path or stream, encoding from the extension (overridable).
+    """Write frames to a path or a stream; a path's extension picks the codec.
 
     Columns are written `species`, `pos`, then the rest; the comment line
     `Lattice`, `pbc`, `Properties`, then the remaining metadata. Reals use the
@@ -98,8 +96,9 @@ def write(
 class Writer:
     """Write frames incrementally, in bounded memory for the streaming codecs.
 
-    A context manager; exiting, or `close`, finalises the file. Options and
-    accepted items match `write`.
+    A context manager; exiting, or `close`, finalises the output. The target
+    is a path or a writable stream, and options and accepted items match
+    `write`.
 
     Examples
     --------
@@ -116,20 +115,21 @@ class Writer:
 
     def __init__(
         self,
-        path: str | Path,
+        path: str | os.PathLike[str] | IO[str] | IO[bytes],
         *,
         append: bool = False,
         compression: Compression = "infer",
         level: int | None = None,
         batch: int | None = None,
     ) -> None:
-        """Open `path` for incremental writing.
+        """Open `path`, or a stream, for incremental writing.
 
         Parameters
         ----------
-        path : str or Path
+        path : str, path-like, or writable stream
             Output location. The codec follows the extension unless
-            `compression` overrides it.
+            `compression` overrides it. A stream is written from its current
+            position and flushed on `close`, never closed; see `write`.
         append : bool, optional
             Add to an existing plain or gzip file. Rejected for archives and
             stdout.
@@ -142,8 +142,16 @@ class Writer:
             `None` (the default) writes each frame as it comes. The output is
             identical.
         """
-        self._inner = _rust.FrameWriter(str(path), compression, level, append, batch)
-        self._path = str(path)
+        target = _as_path(path)
+        if target is None:
+            text = _check_stream_options(path, append=append, compression=compression)
+            self._inner = _rust.FrameWriter.to_stream(
+                path, text, compression, level, batch
+            )
+            self._path = repr(path)
+        else:
+            self._inner = _rust.FrameWriter(target, compression, level, append, batch)
+            self._path = repr(target)
         options = {
             "append": (append, False),
             "compression": (compression, "infer"),
@@ -162,7 +170,7 @@ class Writer:
         """Name the file, its non-default options, and progress so far."""
         closed = ", closed=True" if self._closed else ""
         return (
-            f"Writer({self._path!r}{self._options}, "
+            f"Writer({self._path}{self._options}, "
             f"frames_written={self._frames_written}{closed})"
         )
 
@@ -173,7 +181,10 @@ class Writer:
             self._frames_written += 1
 
     def close(self) -> None:
-        """Finalise the encoder and close the file. Idempotent."""
+        """Finalise the encoder and close the file; a stream is flushed, not closed.
+
+        Idempotent.
+        """
         self._inner.close()
         self._closed = True
 
@@ -182,7 +193,7 @@ class Writer:
         return self
 
     def __exit__(self, *exc: object) -> None:
-        """Finalise and close the file, via `close`."""
+        """Finalise the output, via `close`."""
         self.close()
 
 
@@ -211,7 +222,7 @@ def _check_stream_options(
             "append applies to paths; a stream is written at its current position"
         )
     text = isinstance(stream, io.TextIOBase)
-    if text and compression not in {"infer", "none"}:
+    if text and compression == "gzip":
         raise ValueError("compressed output needs a binary stream, not a text stream")
     return text
 
