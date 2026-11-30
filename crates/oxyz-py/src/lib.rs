@@ -1209,21 +1209,29 @@ impl PyWriteState {
         })
     }
 
-    fn write_str(&self, py: Python<'_>, mut text: &str) -> std::io::Result<()> {
+    fn write_str(&self, py: Python<'_>, mut text: &str, limit: &mut usize) -> std::io::Result<()> {
         let stream = self.stream.bind(py);
         while !text.is_empty() {
-            let chunk = PyString::new(py, text);
+            let mut end = text.len().min(*limit);
+            while !text.is_char_boundary(end) {
+                end += 1;
+            }
+            let prefix = &text[..end];
+            let chunk = PyString::new(py, prefix);
             let len = self.latch(py, chunk.code_point_len())?;
             let written = self.latch(py, stream.call_method1("write", (chunk,)))?;
             let count = self.latch(py, write_count(&written, len))?;
-            if count == len {
-                break;
-            }
-            let (offset, _) = text
-                .char_indices()
-                .nth(count)
-                .expect("short character count");
-            text = &text[offset..];
+            let bytes_written = if count == len {
+                end
+            } else {
+                prefix
+                    .char_indices()
+                    .nth(count)
+                    .expect("short character count")
+                    .0
+            };
+            update_write_limit(limit, end, bytes_written);
+            text = &text[bytes_written..];
         }
         Ok(())
     }
@@ -1279,6 +1287,14 @@ fn write_count(written: &Bound<'_, PyAny>, len: usize) -> PyResult<usize> {
 
 const PY_WRITE_BLOCK: usize = 64 * 1024;
 
+fn update_write_limit(limit: &mut usize, offered: usize, written: usize) {
+    if written < offered {
+        *limit = written;
+    } else if *limit < PY_WRITE_BLOCK && offered >= *limit {
+        *limit = (*limit * 2).min(PY_WRITE_BLOCK);
+    }
+}
+
 /// A Python stream as a byte sink.
 struct PyWriteSink {
     // The owner can release the Python references without running callbacks
@@ -1286,6 +1302,7 @@ struct PyWriteSink {
     state: Weak<PyWriteState>,
     text: bool,
     raw: bool,
+    write_limit: usize,
     pending: [u8; 4],
     pending_len: usize,
 }
@@ -1298,6 +1315,7 @@ impl PyWriteSink {
             state: Arc::downgrade(state),
             text,
             raw,
+            write_limit: PY_WRITE_BLOCK,
             pending: [0; 4],
             pending_len: 0,
         })
@@ -1320,7 +1338,7 @@ impl PyWriteSink {
             }
             let text = std::str::from_utf8(&self.pending[..width])
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-            state.write_str(py, text)?;
+            state.write_str(py, text, &mut self.write_limit)?;
             self.pending_len = 0;
             buf = &buf[take..];
         }
@@ -1337,13 +1355,18 @@ impl PyWriteSink {
                 return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, error));
             }
         };
-        state.write_str(py, text)
+        state.write_str(py, text, &mut self.write_limit)
     }
 }
 
 impl Write for PyWriteSink {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let buf = &buf[..buf.len().min(PY_WRITE_BLOCK)];
+        let limit = if self.text {
+            PY_WRITE_BLOCK
+        } else {
+            self.write_limit
+        };
+        let buf = &buf[..buf.len().min(limit)];
         let state = self.state.upgrade().ok_or(std::io::ErrorKind::BrokenPipe)?;
         Python::attach(|py| {
             state.check_not_failed(py).map_err(std::io::Error::other)?;
@@ -1358,7 +1381,9 @@ impl Write for PyWriteSink {
                 let error = PyBlockingIOError::new_err("raw stream write would block");
                 return state.latch(py, Err(error));
             }
-            state.latch(py, write_count(&written, buf.len()))
+            let count = state.latch(py, write_count(&written, buf.len()))?;
+            update_write_limit(&mut self.write_limit, buf.len(), count);
+            Ok(count)
         })
     }
 

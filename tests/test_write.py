@@ -519,9 +519,12 @@ class ShortWrites:
     def __init__(self) -> None:
         super().__init__()
         self.data = bytearray()
+        self.offered = 0
 
     def write(self, b: Buffer, /) -> int:
-        chunk = bytes(b)[:7]
+        payload = bytes(b)
+        self.offered += len(payload)
+        chunk = payload[:7]
         self.data += chunk
         return len(chunk)
 
@@ -586,7 +589,12 @@ def test_raw_stream_returning_true_gets_every_byte(tmp_path: Path) -> None:
 
 
 class ShortTextWrites(io.StringIO):
+    def __init__(self) -> None:
+        super().__init__()
+        self.offered = 0
+
     def write(self, s: str, /) -> int:
+        self.offered += len(s)
         return super().write(s[:5])
 
 
@@ -600,6 +608,28 @@ def test_text_stream_short_writes_are_resent(incremental: bool, tmp_path: Path) 
     else:
         oxyz.write(stream, frames)
     assert stream.getvalue() == written_text(frames, tmp_path)
+
+
+@pytest.mark.parametrize("stream_type", [ShortTextWrites, ShortWrites])
+def test_short_write_retries_keep_payload_volume_linear(
+    stream_type: type[ShortTextWrites | ShortWrites], tmp_path: Path
+) -> None:
+    frame = Frame(
+        n_atoms=1,
+        columns={"species": ["H"], "pos": np.zeros((1, 3))},
+        metadata={"label": "é😀" * 2_000},
+    )
+    expected = written_text([frame], tmp_path)
+    stream = stream_type()
+    oxyz.write(stream, frame)
+    if isinstance(stream, ShortTextWrites):
+        assert stream.getvalue() == expected
+        output_units = len(expected)
+    else:
+        encoded = expected.encode()
+        assert bytes(stream.data) == encoded
+        output_units = len(encoded)
+    assert stream.offered <= 4 * output_units
 
 
 @pytest.mark.parametrize("stream_type", [ShortWrites, RawShortWrites])
