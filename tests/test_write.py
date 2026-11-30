@@ -453,6 +453,45 @@ def test_writer_close_is_terminal_when_the_final_batch_fails() -> None:
     assert not stream.closed
 
 
+class AsyncWriteStream:
+    async def write(self, b: bytes, /) -> int:
+        return len(b)
+
+
+class AsyncFlushStream:
+    def __init__(self) -> None:
+        self.buffer = io.BytesIO()
+
+    def write(self, b: bytes, /) -> int:
+        return self.buffer.write(b)
+
+    async def flush(self) -> None:
+        self.buffer.flush()
+
+
+@pytest.mark.parametrize(
+    ("stream_type", "method"),
+    [(AsyncWriteStream, "write"), (AsyncFlushStream, "flush")],
+)
+@pytest.mark.parametrize("incremental", [False, True])
+def test_awaitable_stream_callbacks_are_rejected(
+    stream_type: type[AsyncWriteStream | AsyncFlushStream],
+    method: str,
+    incremental: bool,
+    recwarn: pytest.WarningsRecorder,
+) -> None:
+    stream = stream_type()
+    frames = oxyz.read(WATER)
+    message = rf"{method}\(\) must be synchronous"
+    if incremental:
+        with pytest.raises(TypeError, match=message), oxyz.Writer(stream) as writer:
+            writer.write(frames)
+    else:
+        with pytest.raises(TypeError, match=message):
+            oxyz.write(stream, frames)
+    assert all("was never awaited" not in str(warning.message) for warning in recwarn)
+
+
 class ReturnsTrue(io.BytesIO):
     """A binary stream whose `write` returns `True` rather than a byte count."""
 

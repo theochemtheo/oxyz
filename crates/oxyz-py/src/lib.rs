@@ -1236,9 +1236,37 @@ impl PyWriteState {
     }
 }
 
+fn require_synchronous(result: &Bound<'_, PyAny>, method: &str) -> PyResult<()> {
+    if result.is_none() || result.is_instance_of::<PyBool>() {
+        return Ok(());
+    }
+    let inspect = result.py().import("inspect")?;
+    if !inspect
+        .call_method1("isawaitable", (result,))?
+        .is_truthy()?
+    {
+        return Ok(());
+    }
+    if inspect
+        .call_method1("iscoroutine", (result,))?
+        .is_truthy()?
+        && inspect
+            .call_method1("getcoroutinestate", (result,))?
+            .eq("CORO_CREATED")?
+    {
+        let _ = result.call_method0("close");
+    }
+    Err(PyTypeError::new_err(format!(
+        "stream {method}() must be synchronous"
+    )))
+}
+
 fn write_count(written: &Bound<'_, PyAny>, len: usize) -> PyResult<usize> {
-    if !written.is_instance_of::<PyInt>() || written.is_instance_of::<PyBool>() {
-        return Ok(len);
+    if !written.is_exact_instance_of::<PyInt>() {
+        require_synchronous(written, "write")?;
+        if !written.is_instance_of::<PyInt>() || written.is_instance_of::<PyBool>() {
+            return Ok(len);
+        }
     }
     match written.extract::<usize>() {
         Ok(0) if len != 0 => Err(PyOSError::new_err("stream write made no progress")),
@@ -1347,7 +1375,8 @@ impl Write for PyWriteSink {
             let stream = state.stream.bind(py);
             let result = stream.hasattr("flush").and_then(|has| {
                 if has {
-                    stream.call_method0("flush").map(drop)
+                    let result = stream.call_method0("flush")?;
+                    require_synchronous(&result, "flush")
                 } else {
                     Ok(())
                 }
