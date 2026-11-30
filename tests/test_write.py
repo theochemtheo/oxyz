@@ -1,10 +1,13 @@
-"""Writing frames: lossless round-trips, order, append, stdout, codecs, and
-ASE equivalence through `oxyz.ase.from_atoms`.
+"""Writing frames: lossless round-trips, order, append, stdout, streams, codecs,
+and ASE equivalence through `oxyz.ase.from_atoms`.
 """
 
 from __future__ import annotations
 
+import gzip
 import importlib.util
+import io
+import sys
 from pathlib import Path
 from typing import cast
 
@@ -12,9 +15,10 @@ import numpy as np
 import pytest
 
 import oxyz
-from oxyz import ColumnValues, Frame
+from oxyz import ColumnValues, Compression, Frame
 
 DATA_DIR = Path(__file__).parent / "data"
+WATER = Path(__file__).parents[1] / "examples" / "data" / "water.extxyz"
 
 FIXTURES = sorted(
     path.name for path in [*DATA_DIR.glob("*.xyz"), *DATA_DIR.glob("*.extxyz")]
@@ -213,6 +217,112 @@ def test_writer_batch_matches_streaming(batch: int, tmp_path: Path) -> None:
 def test_writer_rejects_zero_batch(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="batch"):
         oxyz.Writer(tmp_path / "x.extxyz", batch=0)
+
+
+def written_text(frames: list[Frame], tmp_path: Path) -> str:
+    """The text `oxyz.write` puts in a plain file for `frames`."""
+    out = tmp_path / "out.extxyz"
+    oxyz.write(out, frames)
+    return out.read_text(encoding="utf-8")
+
+
+def test_write_to_string_io(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    buf = io.StringIO()
+    oxyz.write(buf, frames)
+    assert buf.getvalue() == written_text(frames, tmp_path)
+
+
+def test_write_to_bytes_io(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    buf = io.BytesIO()
+    oxyz.write(buf, frames)
+    assert buf.getvalue() == written_text(frames, tmp_path).encode()
+
+
+def test_gzip_to_bytes_io_round_trips(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    buf = io.BytesIO()
+    oxyz.write(buf, frames, compression="gzip")
+    assert gzip.decompress(buf.getvalue()).decode() == written_text(frames, tmp_path)
+
+
+@pytest.mark.parametrize("threads", [1, 2, None])
+def test_stream_output_is_identical_across_threads(
+    threads: int | None, tmp_path: Path
+) -> None:
+    frames = oxyz.read(WATER)
+    buf = io.StringIO()
+    oxyz.write(buf, frames, threads=threads)
+    assert buf.getvalue() == written_text(frames, tmp_path)
+
+
+@pytest.mark.parametrize("mode", ["w", "wb"])
+def test_open_file_keeps_prior_content_first(mode: str, tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    expected = written_text(frames, tmp_path)
+    out = tmp_path / "framed.extxyz"
+    with out.open(mode) as f:
+        f.write("# header\n" if mode == "w" else b"# header\n")
+        oxyz.write(f, frames)
+        f.write("# footer\n" if mode == "w" else b"# footer\n")
+    assert out.read_text(encoding="utf-8") == "# header\n" + expected + "# footer\n"
+
+
+def test_write_to_replaced_sys_stdout(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    frames = oxyz.read(WATER)
+    expected = written_text(frames, tmp_path)
+    oxyz.write(sys.stdout, frames)
+    assert capsys.readouterr().out == expected
+
+
+def test_text_stream_keeps_multibyte_characters_across_chunks(tmp_path: Path) -> None:
+    frame = Frame(
+        n_atoms=1,
+        columns={"species": np.array(["H"]), "pos": np.zeros((1, 3))},
+        metadata={"label": "é…"},
+    )
+    frames = [frame] * 5000
+    expected = written_text(frames, tmp_path)
+    assert len(expected.encode()) > 200 * 1024
+    buf = io.StringIO()
+    oxyz.write(buf, frames)
+    assert buf.getvalue() == expected
+
+
+def test_stream_exception_propagates_unchanged() -> None:
+    buf = io.StringIO()
+    buf.close()
+    with pytest.raises(ValueError, match="closed file"):
+        oxyz.write(buf, oxyz.read(WATER))
+
+
+def test_append_with_stream_is_rejected() -> None:
+    with pytest.raises(ValueError, match="append"):
+        oxyz.write(io.StringIO(), oxyz.read(WATER), append=True)
+
+
+def test_compressed_text_stream_is_rejected() -> None:
+    with pytest.raises(ValueError, match="binary stream"):
+        oxyz.write(io.StringIO(), oxyz.read(WATER), compression="gzip")
+
+
+@pytest.mark.parametrize("compression", ["zip", "tar", "tar.gz"])
+def test_archive_to_stream_is_rejected(compression: Compression) -> None:
+    with pytest.raises(ValueError, match="needs a file path"):
+        oxyz.write(io.BytesIO(), oxyz.read(WATER), compression=compression)
+
+
+@pytest.mark.parametrize("target", [42, object(), b"out.xyz"])
+def test_non_path_non_stream_is_rejected(
+    target: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(TypeError, match="path or a writable stream"):
+        oxyz.write(cast("str", target), oxyz.read(WATER))
+    assert list(tmp_path.iterdir()) == []
 
 
 ase_only = pytest.mark.skipif(not has_ase, reason="ase not installed")

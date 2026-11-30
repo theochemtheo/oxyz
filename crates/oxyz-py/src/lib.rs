@@ -1,4 +1,4 @@
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use ndarray::Array2;
@@ -1148,6 +1148,105 @@ fn write(
     .map_err(extxyz_error_to_py)
 }
 
+/// Write a list of `{"n_atoms", "columns", "metadata"}` dicts to a Python
+/// stream: `str` when `text`, `bytes` otherwise. Output starts at the
+/// stream's position; the stream is flushed, never closed. An exception the
+/// stream raises reaches the caller unchanged.
+#[pyfunction]
+#[pyo3(signature = (stream, frames, text, compression="infer", level=None, threads=None))]
+fn write_stream(
+    py: Python<'_>,
+    stream: Py<PyAny>,
+    frames: Vec<Bound<'_, PyDict>>,
+    text: bool,
+    compression: &str,
+    level: Option<i32>,
+    threads: Option<usize>,
+) -> PyResult<()> {
+    let compression = parse_compression(compression)?;
+    let frames = frames
+        .iter()
+        .map(pydict_to_frame)
+        .collect::<PyResult<Vec<_>>>()?;
+    let sink = PyWriteSink {
+        stream,
+        text,
+        pending: Vec::new(),
+    };
+    let mut out =
+        FrameSink::from_writer(Box::new(sink), compression, level).map_err(extxyz_error_to_py)?;
+    py.detach(|| {
+        match threads {
+            Some(1) => frames.iter().try_for_each(|frame| out.write(frame))?,
+            _ => out.write_batch_parallel(&frames, threads)?,
+        }
+        out.finish()
+    })
+    .map_err(extxyz_error_to_py)
+}
+
+/// A Python stream as a byte sink. A text sink decodes to `str`, carrying an
+/// incomplete trailing UTF-8 sequence over to the next write. A `PyErr` the
+/// stream raises travels as the inner error of the `io::Error`.
+struct PyWriteSink {
+    stream: Py<PyAny>,
+    text: bool,
+    pending: Vec<u8>,
+}
+
+impl Write for PyWriteSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        Python::attach(|py| {
+            let stream = self.stream.bind(py);
+            if !self.text {
+                let written = stream
+                    .call_method1("write", (PyBytes::new(py, buf),))
+                    .map_err(std::io::Error::other)?;
+                // A raw binary stream may write fewer bytes; `write_all` retries the rest.
+                return Ok(match written.extract::<usize>() {
+                    Ok(count) if count <= buf.len() => count,
+                    _ => buf.len(),
+                });
+            }
+            self.pending.extend_from_slice(buf);
+            let valid = match std::str::from_utf8(&self.pending) {
+                Ok(_) => self.pending.len(),
+                Err(error) if error.error_len().is_none() => error.valid_up_to(),
+                Err(error) => {
+                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, error));
+                }
+            };
+            if valid > 0 {
+                let text = std::str::from_utf8(&self.pending[..valid])
+                    .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+                stream
+                    .call_method1("write", (PyString::new(py, text),))
+                    .map_err(std::io::Error::other)?;
+                self.pending.drain(..valid);
+            }
+            Ok(buf.len())
+        })
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if !self.pending.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "output ended inside a UTF-8 sequence",
+            ));
+        }
+        Python::attach(|py| {
+            let stream = self.stream.bind(py);
+            if stream.hasattr("flush").map_err(std::io::Error::other)? {
+                stream
+                    .call_method0("flush")
+                    .map_err(std::io::Error::other)?;
+            }
+            Ok(())
+        })
+    }
+}
+
 /// Incremental writer behind `oxyz.Writer`. `batch=None` streams each frame
 /// in constant memory; `batch=Some(n)` buffers `n` frames and serialises each
 /// full batch in parallel. The bytes are identical either way.
@@ -1661,7 +1760,15 @@ fn extxyz_error_to_py(error: ExtxyzError) -> PyErr {
 
     // I/O and out-of-range keep their stdlib exception types.
     match inner {
-        ExtxyzError::Io(io_error) => return PyOSError::new_err(io_error.to_string()),
+        ExtxyzError::Io(io_error) => {
+            if let Some(err) = io_error
+                .get_ref()
+                .and_then(|source| source.downcast_ref::<PyErr>())
+            {
+                return Python::attach(|py| err.clone_ref(py));
+            }
+            return PyOSError::new_err(io_error.to_string());
+        }
         ExtxyzError::FrameOutOfRange { .. } => return PyIndexError::new_err(error.to_string()),
         // Request errors, not content errors: no frame location to attach.
         ExtxyzError::MemberNotFound { .. }
@@ -1672,6 +1779,7 @@ fn extxyz_error_to_py(error: ExtxyzError) -> PyErr {
         | ExtxyzError::MissingRequiredColumn { .. }
         | ExtxyzError::AppendUnsupported { .. }
         | ExtxyzError::ZstdWriteUnsupported
+        | ExtxyzError::ArchiveNeedsPath { .. }
         | ExtxyzError::InvalidCompressionLevel { .. } => {
             return PyValueError::new_err(error.to_string());
         }
@@ -1754,6 +1862,7 @@ fn _rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(scan, m)?)?;
     m.add_function(wrap_pyfunction!(is_compressed, m)?)?;
     m.add_function(wrap_pyfunction!(write, m)?)?;
+    m.add_function(wrap_pyfunction!(write_stream, m)?)?;
     m.add_function(wrap_pyfunction!(detect_codec, m)?)?;
     m.add_function(wrap_pyfunction!(read_frames_reader, m)?)?;
     m.add_function(wrap_pyfunction!(read_first_frame_reader, m)?)?;

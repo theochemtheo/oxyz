@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
+import os
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Self, cast
+from typing import IO, TYPE_CHECKING, Self, cast
 
 import numpy as np
 
@@ -24,7 +26,7 @@ __all__ = ["Writable", "Writer", "write"]
 
 
 def write(
-    path: str | Path,
+    path: str | os.PathLike[str] | IO[str] | IO[bytes],
     obj: Writable | Iterable[Writable],
     *,
     append: bool = False,
@@ -32,7 +34,7 @@ def write(
     level: int | None = None,
     threads: int | None = None,
 ) -> None:
-    """Write frames to `path`, encoding from the path's extension (overridable).
+    """Write frames to a path or stream, encoding from the extension (overridable).
 
     Columns are written `species`, `pos`, then the rest; the comment line
     `Lattice`, `pbc`, `Properties`, then the remaining metadata. Reals use the
@@ -41,15 +43,20 @@ def write(
 
     Parameters
     ----------
-    path : str or Path
+    path : str, path-like, or writable stream
         Output location. The codec follows the extension (`.xyz`, `.extxyz`,
         `.gz`, `.zip`, `.tar`, `.tar.gz`) unless `compression` overrides it.
-        `"-"` writes to stdout.
+        `"-"` writes to stdout. An object with a `write` method is a stream,
+        written from its current position: a text stream (`io.TextIOBase`,
+        such as `io.StringIO` or `sys.stdout`) is sent `str`, any other is
+        sent `bytes`. A stream is written plain unless `compression="gzip"`,
+        which needs a binary stream; archives need a path. The stream is
+        flushed but never closed.
     obj : Writable or iterable of Writable
         A single `Frame`/`ase.Atoms`, or an iterable mixing them.
     append : bool, optional
-        Add to an existing plain or gzip file. Rejected for archives and
-        stdout.
+        Add to an existing plain or gzip file. Rejected for archives, stdout
+        and streams.
     compression : Compression, optional
         Codec, overriding the one inferred from `path`. zstd cannot be
         written.
@@ -69,9 +76,23 @@ def write(
     ...     oxyz.write(out, frames)
     ...     len(oxyz.read(out))
     3
+
+    A stream takes the same frames:
+
+    >>> import io
+    >>> buf = io.StringIO()
+    >>> oxyz.write(buf, frames[0])
+    >>> buf.getvalue().splitlines()[0]
+    '3'
     """
-    payloads = [_payload(item) for item in _items(obj)]
-    _rust.write(str(path), payloads, compression, level, append, threads)
+    target = _as_path(path)
+    if target is None:
+        text = _check_stream_options(path, append=append, compression=compression)
+        payloads = [_payload(item) for item in _items(obj)]
+        _rust.write_stream(path, payloads, text, compression, level, threads)
+    else:
+        payloads = [_payload(item) for item in _items(obj)]
+        _rust.write(target, payloads, compression, level, append, threads)
 
 
 class Writer:
@@ -163,6 +184,36 @@ class Writer:
     def __exit__(self, *exc: object) -> None:
         """Finalise and close the file, via `close`."""
         self.close()
+
+
+def _as_path(path: object) -> str | None:
+    """Return `path` as a filesystem path, or `None` for a writable stream.
+
+    Raises `TypeError` for anything else, a bytes path included.
+    """
+    if isinstance(path, (str, os.PathLike)):
+        fspath = os.fspath(path)
+        if isinstance(fspath, str):
+            return fspath
+    elif callable(getattr(path, "write", None)):
+        return None
+    raise TypeError(
+        f"write needs a path or a writable stream, not {type(path).__name__}"
+    )
+
+
+def _check_stream_options(
+    stream: object, *, append: bool, compression: Compression
+) -> bool:
+    """Reject options a stream cannot take; return whether it is a text stream."""
+    if append:
+        raise ValueError(
+            "append applies to paths; a stream is written at its current position"
+        )
+    text = isinstance(stream, io.TextIOBase)
+    if text and compression not in {"infer", "none"}:
+        raise ValueError("compressed output needs a binary stream, not a text stream")
+    return text
 
 
 def _items(obj: Writable | Iterable[Writable]) -> list[Writable]:
