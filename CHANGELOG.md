@@ -6,6 +6,25 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Performance
+
+- On Python 3.15, `import oxyz` defers its submodules and NumPy until the
+  first use of a name, via `__lazy_modules__`: about 50 ms less on an M-series
+  Mac. `oxyz --help` no longer loads NumPy, and reads and writes no longer
+  load PyYAML, `tomllib`, `json` or `html`. `oxyz.ase`, `oxyz.metatomic` and
+  `oxyz.torch_sim` check their dependencies are installed but load them on
+  first use: `import oxyz.ase` is about 190 ms faster. If the extension module
+  or an installed dependency fails to load, the error now appears at that
+  first use; a missing dependency still raises at import with the install
+  hint. Earlier Pythons import eagerly as before.
+
+### Fixed
+
+- Schema files are read and written as UTF-8 on every platform. `SchemaSpec`
+  `from_file`/`to_file` and `oxyz scan --emit-schema`/`oxyz freeze` used the
+  locale encoding, so on Windows a YAML schema naming a non-ASCII field could
+  fail to write, or be misread on another platform.
+
 ## [1.5.0] - 2026-11-27
 
 ### Added

@@ -41,6 +41,13 @@ Comments explain constraints the code cannot express, not the code itself.
 Public docstrings document user contracts and gotchas. Use British spelling.
 New runtime dependencies need a concrete justification; optional integrations
 belong behind extras and lazy imports rather than base package imports.
+On Python 3.15+, a module's `__lazy_modules__` defers imports it does not use
+while executing: the package root defers its submodules, the CLI defers
+`oxyz`, and schema-file parsers and `html` wait until used. Older interpreters
+ignore the list. Imports inside `try` stay eager, so optional targets check
+their dependencies with `oxyz._optional.require`, which finds without importing,
+and list them in `__lazy_modules__`: a missing dependency still fails at import
+with the install hint. `tests/test_import.py` holds these promises on 3.15.
 
 ## Choose an environment
 

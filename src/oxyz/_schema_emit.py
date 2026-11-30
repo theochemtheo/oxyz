@@ -44,7 +44,7 @@ def _collapse_columns(
         resolved[entry.name] = (kind, width, required, note)
         match = _ENUMERATED.match(entry.name)
         if match and required and note is None:
-            families[(match.group(1), kind, width)].append(entry.name)
+            families[match.group(1), kind, width].append(entry.name)
 
     stem_family_count = Counter(stem for (stem, _kind, _width) in families)
 

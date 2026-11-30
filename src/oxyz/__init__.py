@@ -9,6 +9,22 @@ metadata are kept as written. `oxyz.ase`, `oxyz.metatomic` and
 
 from __future__ import annotations
 
+__lazy_modules__ = [
+    "oxyz._batch",
+    "oxyz._convert",
+    "oxyz._frames",
+    "oxyz._lookup",
+    "oxyz._record",
+    "oxyz._record_batch",
+    "oxyz._remote",
+    "oxyz._rust",
+    "oxyz._scan",
+    "oxyz._schema",
+    "oxyz._schema_match",
+    "oxyz._schema_spec",
+    "oxyz._write",
+]
+
 from oxyz._batch import Batch, MemoryScaling, iread_batch, read_batch
 from oxyz._convert import FieldError
 from oxyz._frames import (

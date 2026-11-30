@@ -10,6 +10,8 @@ Needs `pip install oxyz[metatomic]`.
 
 from __future__ import annotations
 
+__lazy_modules__ = ["metatomic.torch", "oxyz._torch", "torch"]
+
 import warnings
 from functools import partial
 from typing import TYPE_CHECKING, overload
@@ -26,17 +28,18 @@ from oxyz._frames import (
     _read_all,
     _require_schema_for_mode,
 )
+from oxyz._optional import require
 from oxyz._rust import OxyzError
 from oxyz._select import frames_for_read, nth_frame, parse_index, sliced_frames
 
-try:
-    import torch
-    from metatomic.torch import System
-except ImportError as error:
-    raise ImportError(
-        "oxyz.metatomic requires the optional dependencies 'torch' and "
-        "'metatomic-torch'; install them with: pip install oxyz[metatomic]"
-    ) from error
+require(
+    ("torch", "metatomic.torch"),
+    "oxyz.metatomic requires the optional dependencies 'torch' and "
+    "'metatomic-torch'; install them with: pip install oxyz[metatomic]",
+)
+
+import torch
+from metatomic.torch import System
 
 from oxyz._torch import resolve_dtype, to_tensor
 

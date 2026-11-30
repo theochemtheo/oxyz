@@ -7,6 +7,8 @@ metadata is accepted; the README lists the rest.
 
 from __future__ import annotations
 
+__lazy_modules__ = ["ase", "ase.constraints", "ase.io.extxyz"]
+
 from typing import TYPE_CHECKING, overload
 
 import numpy as np
@@ -19,6 +21,7 @@ from oxyz._frames import (
     MetadataValue,
     _require_schema_for_mode,
 )
+from oxyz._optional import require
 from oxyz._rust import OxyzError
 from oxyz._select import frames_for_read, nth_frame, parse_index, sliced_frames
 
@@ -30,23 +33,23 @@ if TYPE_CHECKING:
     from oxyz._schema_match import Conformance
     from oxyz._schema_spec import Mode, SchemaSpec
 
-try:
-    from ase import Atoms
-    from ase.constraints import FixAtoms, FixCartesian
+require(
+    ("ase",),
+    "oxyz.ase requires the optional dependency 'ase'; "
+    "install it with: pip install oxyz[ase]",
+)
 
-    # Reused so key routing matches ASE's own reader.
-    from ase.io.extxyz import (
-        PROPERTY_NAME_MAP,
-        REV_PROPERTY_NAME_MAP,
-        SPECIAL_3_3_KEYS,
-        save_calc_results,
-        set_calc_and_arrays,
-    )
-except ImportError as error:
-    raise ImportError(
-        "oxyz.ase requires the optional dependency 'ase'; "
-        "install it with: pip install oxyz[ase]"
-    ) from error
+from ase import Atoms
+from ase.constraints import FixAtoms, FixCartesian
+
+# Reused so key routing matches ASE's own reader.
+from ase.io.extxyz import (
+    PROPERTY_NAME_MAP,
+    REV_PROPERTY_NAME_MAP,
+    SPECIAL_3_3_KEYS,
+    save_calc_results,
+    set_calc_and_arrays,
+)
 
 __all__ = ["FromAtomsError", "ToAseError", "from_atoms", "iread", "read", "to_atoms"]
 

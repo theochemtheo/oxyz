@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import importlib.util
 import inspect
+import pkgutil
 import subprocess
 import sys
 from pathlib import Path
@@ -141,3 +143,83 @@ print(sorted({{type(r).__name__ for r in batch}}))
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
     assert result.stdout.splitlines() == ["['Crystal', 'Molecule']"] * 2
+
+
+lazy_imports = pytest.mark.skipif(
+    sys.version_info < (3, 15), reason="lazy imports arrived in Python 3.15"
+)
+
+
+def _loaded_after(code: str, candidates: tuple[str, ...]) -> list[str]:
+    script = (
+        f"{code}\nimport sys\nprint(*(m for m in {candidates!r} if m in sys.modules))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-X", "lazy_imports=normal", "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout.split()
+
+
+@lazy_imports
+def test_importing_oxyz_loads_no_submodule_or_numpy() -> None:
+    submodules = tuple(m.name for m in pkgutil.iter_modules(oxyz.__path__, "oxyz."))
+    assert _loaded_after("import oxyz", ("numpy", *submodules)) == []
+
+
+@lazy_imports
+def test_read_and_write_load_no_schema_file_parser_or_html(tmp_path: Path) -> None:
+    path = Path(__file__).parent / "data" / "mace_ref_energy_forces_stress.xyz"
+    code = f"""
+import oxyz
+frames = oxyz.read({str(path)!r})
+oxyz.read_batch({str(path)!r})
+oxyz.write({str(tmp_path / "out.xyz")!r}, frames)
+"""
+    assert _loaded_after(code, ("yaml", "tomllib", "json", "html")) == []
+
+
+@lazy_imports
+def test_star_import_binds_the_same_objects_as_attribute_access() -> None:
+    code = """
+import oxyz
+from oxyz import *
+from oxyz._rust import ParseError
+assert oxyz.ParseError is ParseError
+assert all(getattr(oxyz, name) is globals()[name] for name in oxyz.__all__)
+"""
+    assert _loaded_after(code, ("oxyz._rust",)) == ["oxyz._rust"]
+
+
+@lazy_imports
+def test_cli_help_loads_no_numpy() -> None:
+    code = """
+import contextlib
+from oxyz._cli import main
+with contextlib.suppress(SystemExit), contextlib.redirect_stdout(None):
+    main(["scan", "--help"])
+"""
+    assert _loaded_after(code, ("numpy", "oxyz._scan")) == []
+
+
+@lazy_imports
+@pytest.mark.parametrize(
+    ("module", "dependencies"),
+    [
+        ("oxyz.ase", ("ase",)),
+        ("oxyz.metatomic", ("torch", "metatomic.torch")),
+        ("oxyz.torch_sim", ("torch", "torch_sim")),
+    ],
+)
+def test_importing_a_target_defers_its_dependencies(
+    module: str, dependencies: tuple[str, ...]
+) -> None:
+    try:
+        missing = any(importlib.util.find_spec(name) is None for name in dependencies)
+    except ModuleNotFoundError:
+        missing = True
+    if missing:
+        pytest.skip(f"{module} needs {dependencies}")
+    assert _loaded_after(f"import {module}", dependencies) == []

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+__lazy_modules__ = ["oxyz"]
+
 import argparse
 import dataclasses
 import json
@@ -372,13 +374,13 @@ def _stats_dict(stats: StatsSource) -> dict:
 
 def _write_schema(schema: Schema, path: Path) -> None:
     if path.suffix.lower() == ".json":
-        path.write_text(schema.to_spec().to_json())
+        path.write_text(schema.to_spec().to_json(), encoding="utf-8")
     else:
         from oxyz._schema_emit import spec_and_notes
         from oxyz._schema_spec import render_yaml
 
         spec, notes = spec_and_notes(schema)
-        path.write_text(render_yaml(spec, notes))
+        path.write_text(render_yaml(spec, notes), encoding="utf-8")
 
 
 def _schema_block(schema: Schema) -> str:

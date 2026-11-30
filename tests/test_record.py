@@ -833,7 +833,8 @@ def frames_file(path: Path, *comments: str) -> Path:
         "".join(
             f"1\nProperties=species:S:1:pos:R:3 {comment}\nH 0.0 0.0 0.0\n"
             for comment in comments
-        )
+        ),
+        encoding="utf-8",
     )
     return path
 

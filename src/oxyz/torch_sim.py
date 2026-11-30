@@ -15,7 +15,10 @@ Needs `pip install oxyz[torch-sim]`.
 
 from __future__ import annotations
 
+__lazy_modules__ = ["oxyz._torch", "torch", "torch_sim"]
+
 from collections.abc import Iterator, Mapping
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -27,20 +30,19 @@ from oxyz._convert import (
     numbers_to_masses,
 )
 from oxyz._frames import _require_schema_for_mode
+from oxyz._optional import require
 from oxyz._rust import OxyzError
 from oxyz._scan import scan
 from oxyz._select import parse_index
 
-try:
-    import torch
-    from torch_sim import SimState
-except ImportError as error:
-    raise ImportError(
-        "oxyz.torch_sim requires the optional dependencies 'torch' and "
-        "'torch-sim-atomistic'; install them with: pip install oxyz[torch-sim]"
-    ) from error
+require(
+    ("torch", "torch_sim"),
+    "oxyz.torch_sim requires the optional dependencies 'torch' and "
+    "'torch-sim-atomistic'; install them with: pip install oxyz[torch-sim]",
+)
 
-from typing import TYPE_CHECKING
+import torch
+from torch_sim import SimState
 
 from oxyz._torch import to_tensor
 

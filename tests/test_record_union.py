@@ -141,7 +141,7 @@ def test_mad_union_plan():
     )
     assert plan.member_fields[2][-2:] == ("cell", "stress")
     assert plan.names[LATTICE] == "cell"
-    assert plan.names[("column", "pos")] == "positions"
+    assert plan.names["column", "pos"] == "positions"
     assert plan.core_filled == frozenset()
     assert plan.required == {
         ("column", "species"),
@@ -358,7 +358,8 @@ def mad_file(path: Path, *tails: str) -> Path:
             "1\nProperties=species:S:1:pos:R:3:forces:R:3 energy=-1.0 subset=x "
             f"{tail}\nH 0.0 0.0 0.0 0.0 0.0 0.0\n"
             for tail in tails
-        )
+        ),
+        encoding="utf-8",
     )
     return path
 
