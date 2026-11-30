@@ -346,6 +346,56 @@ def test_stream_exception_propagates_unchanged() -> None:
     assert excinfo.value is stream.error
 
 
+def test_stream_exception_propagates_on_the_serial_path() -> None:
+    stream = RaisesOnWrite()
+    with pytest.raises(ValueError, match="stream refused") as excinfo:
+        oxyz.write(stream, oxyz.read(WATER), threads=1)
+    assert excinfo.value is stream.error
+
+
+@pytest.mark.parametrize("threads", [1, 2, None])
+def test_binary_stream_output_is_identical_across_threads(
+    threads: int | None, tmp_path: Path
+) -> None:
+    frames = oxyz.read(WATER)
+    buf = io.BytesIO()
+    oxyz.write(buf, frames, threads=threads)
+    assert buf.getvalue() == written_text(frames, tmp_path).encode()
+
+
+@pytest.mark.parametrize("threads", [1, None])
+def test_gzip_stream_bytes_match_gzip_path_bytes(
+    threads: int | None, tmp_path: Path
+) -> None:
+    frames = oxyz.read(WATER)
+    out = tmp_path / "out.extxyz.gz"
+    oxyz.write(out, frames, compression="gzip", threads=threads)
+    buf = io.BytesIO()
+    oxyz.write(buf, frames, compression="gzip", threads=threads)
+    assert buf.getvalue() == out.read_bytes()
+
+
+class OverclaimingBytes(io.BytesIO):
+    def write(self, b: Buffer, /) -> int:
+        return super().write(b) + 1
+
+
+class OverclaimingRaw(io.RawIOBase):
+    def writable(self) -> bool:
+        return True
+
+    def write(self, b: Buffer, /) -> int:
+        return memoryview(b).nbytes + 1
+
+
+@pytest.mark.parametrize("stream_type", [OverclaimingBytes, OverclaimingRaw])
+def test_stream_overclaiming_count_raises(
+    stream_type: type[OverclaimingBytes | OverclaimingRaw],
+) -> None:
+    with pytest.raises(ValueError, match="invalid count"):
+        oxyz.write(stream_type(), oxyz.read(WATER))
+
+
 @pytest.mark.parametrize("batch", [None, 2])
 def test_writer_context_keeps_the_stream_exception(batch: int | None) -> None:
     frames = oxyz.read(WATER) * 200
@@ -609,6 +659,16 @@ def multibyte_frames() -> list[Frame]:
         metadata={"label": "é…"},
     )
     return [frame] * 3
+
+
+@pytest.mark.parametrize("threads", [1, 2, None])
+def test_text_stream_multibyte_matches_path_across_threads(
+    threads: int | None, tmp_path: Path
+) -> None:
+    frames = multibyte_frames()
+    buf = io.StringIO()
+    oxyz.write(buf, frames, threads=threads)
+    assert buf.getvalue() == written_text(frames, tmp_path)
 
 
 def test_binary_stream_returning_true_gets_every_byte(tmp_path: Path) -> None:
