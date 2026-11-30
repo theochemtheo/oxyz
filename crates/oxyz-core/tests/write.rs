@@ -3,9 +3,12 @@
 
 use std::{
     fs,
-    io::BufReader,
+    io::{self, BufReader, Write},
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use oxyz_core::{
@@ -381,4 +384,93 @@ proptest! {
 
         prop_assert_eq!(parallel_bytes, serial_bytes);
     }
+}
+
+#[derive(Clone, Default)]
+struct SharedVec(Arc<Mutex<Vec<u8>>>);
+
+impl Write for SharedVec {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn stream_bytes(compression: Compression, level: Option<i32>) -> Vec<u8> {
+    let shared = SharedVec::default();
+    let mut sink = FrameSink::from_writer(Box::new(shared.clone()), compression, level).unwrap();
+    for frame in &sample_frames() {
+        sink.write(frame).unwrap();
+    }
+    sink.finish().unwrap();
+    shared.0.lock().unwrap().clone()
+}
+
+fn file_bytes(name: &str, compression: Compression, level: Option<i32>) -> Vec<u8> {
+    let path = temp_path(name);
+    let mut sink = FrameSink::create(&path, compression, level, false).unwrap();
+    for frame in &sample_frames() {
+        sink.write(frame).unwrap();
+    }
+    sink.finish().unwrap();
+    let bytes = fs::read(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    bytes
+}
+
+#[test]
+fn from_writer_plain_matches_file_bytes() {
+    assert_eq!(
+        stream_bytes(Compression::Infer, None),
+        file_bytes("out.extxyz", Compression::Infer, None)
+    );
+}
+
+#[test]
+fn from_writer_gzip_matches_file_bytes() {
+    assert_eq!(
+        stream_bytes(Compression::Gzip, Some(6)),
+        file_bytes("out.extxyz.gz", Compression::Gzip, Some(6))
+    );
+}
+
+#[test]
+fn from_writer_none_is_plain() {
+    assert_eq!(
+        stream_bytes(Compression::None, None),
+        stream_bytes(Compression::Infer, None)
+    );
+}
+
+#[test]
+fn from_writer_rejects_archives() {
+    for compression in [Compression::Zip, Compression::Tar, Compression::TarGzip] {
+        let err = FrameSink::from_writer(Box::new(SharedVec::default()), compression, None)
+            .err()
+            .unwrap();
+        assert!(matches!(err, ExtxyzError::ArchiveNeedsPath { .. }), "{err}");
+    }
+}
+
+#[test]
+fn from_writer_rejects_zstd() {
+    let err = FrameSink::from_writer(Box::new(SharedVec::default()), Compression::Zstd, None)
+        .err()
+        .unwrap();
+    assert!(matches!(err, ExtxyzError::ZstdWriteUnsupported), "{err}");
+}
+
+#[test]
+fn from_writer_rejects_bad_level() {
+    let err = FrameSink::from_writer(Box::new(SharedVec::default()), Compression::Gzip, Some(10))
+        .err()
+        .unwrap();
+    assert!(
+        matches!(err, ExtxyzError::InvalidCompressionLevel { level: 10 }),
+        "{err}"
+    );
 }

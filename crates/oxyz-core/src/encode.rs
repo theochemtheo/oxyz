@@ -382,11 +382,7 @@ impl FrameSink {
         level: Option<i32>,
         append: bool,
     ) -> Result<Self> {
-        if let Some(level) = level
-            && !(0..=9).contains(&level)
-        {
-            return Err(ExtxyzError::InvalidCompressionLevel { level });
-        }
+        check_level(level)?;
 
         let codec = detect_for_write(path, compression);
         let stdout = path == Path::new("-");
@@ -419,13 +415,35 @@ impl FrameSink {
         } else {
             let raw = open_sink(path, stdout, append)?;
             Inner::Stream(match codec {
-                Codec::Gzip => {
-                    Stream::Gzip(Box::new(Blocks::new(GzEncoder::new(raw, gz_level(level)))))
-                }
+                Codec::Gzip => gzip_stream(raw, level),
                 _ => Stream::Plain(BufWriter::new(raw)),
             })
         };
         Ok(FrameSink { inner })
+    }
+
+    /// Wrap an arbitrary writer. `Infer` and `None` write plain; archives need
+    /// a path, and zstd output is unsupported.
+    pub fn from_writer(
+        raw: Box<dyn Write + Send + Sync>,
+        compression: Compression,
+        level: Option<i32>,
+    ) -> Result<Self> {
+        check_level(level)?;
+
+        let stream = match detect_for_write(Path::new(""), compression) {
+            Codec::Zstd | Codec::TarZstd => return Err(ExtxyzError::ZstdWriteUnsupported),
+            codec @ (Codec::Zip | Codec::Tar | Codec::TarGzip) => {
+                return Err(ExtxyzError::ArchiveNeedsPath {
+                    codec: archive_label(codec),
+                });
+            }
+            Codec::Gzip => gzip_stream(raw, level),
+            Codec::Plain => Stream::Plain(BufWriter::with_capacity(BLOCK, raw)),
+        };
+        Ok(FrameSink {
+            inner: Inner::Stream(stream),
+        })
     }
 
     pub fn write(&mut self, frame: &Frame) -> Result<()> {
@@ -547,6 +565,19 @@ impl<W: Write> Write for Blocks<W> {
 
 fn gz_level(level: Option<i32>) -> GzLevel {
     level.map_or_else(GzLevel::default, |l| GzLevel::new(l as u32))
+}
+
+fn check_level(level: Option<i32>) -> Result<()> {
+    match level {
+        Some(level) if !(0..=9).contains(&level) => {
+            Err(ExtxyzError::InvalidCompressionLevel { level })
+        }
+        _ => Ok(()),
+    }
+}
+
+fn gzip_stream(raw: Box<dyn Write + Send + Sync>, level: Option<i32>) -> Stream {
+    Stream::Gzip(Box::new(Blocks::new(GzEncoder::new(raw, gz_level(level)))))
 }
 
 fn archive_label(codec: Codec) -> &'static str {
