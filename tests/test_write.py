@@ -9,7 +9,7 @@ import importlib.util
 import io
 import sys
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pytest
@@ -446,21 +446,21 @@ def test_binary_stream_returning_true_gets_every_byte(tmp_path: Path) -> None:
 def test_raw_stream_returning_true_gets_every_byte(tmp_path: Path) -> None:
     frames = multibyte_frames()
     stream = RawReturnsTrue()
-    oxyz.write(cast("IO[bytes]", stream), frames)
+    oxyz.write(stream, frames)
     assert bytes(stream.data) == written_text(frames, tmp_path).encode()
 
 
 def test_stream_returning_a_character_count_gets_every_byte(tmp_path: Path) -> None:
     frames = multibyte_frames()
     stream = CountsCharacters()
-    oxyz.write(cast("IO[bytes]", stream), frames)
+    oxyz.write(stream, frames)
     assert b"".join(stream.chunks) == written_text(frames, tmp_path).encode()
 
 
 def test_raw_stream_short_writes_are_resent(tmp_path: Path) -> None:
     frames = multibyte_frames()
     stream = ShortWrites()
-    oxyz.write(cast("IO[bytes]", stream), frames)
+    oxyz.write(stream, frames)
     assert bytes(stream.data) == written_text(frames, tmp_path).encode()
 
 

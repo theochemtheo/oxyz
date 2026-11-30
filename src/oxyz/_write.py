@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import os
 from collections.abc import Iterable
-from typing import IO, TYPE_CHECKING, Self, cast
+from typing import TYPE_CHECKING, Self, cast
 
 import numpy as np
 
@@ -14,6 +14,7 @@ from oxyz._convert import FieldError
 from oxyz._frames import ColumnValues, Compression, Frame, MetadataValue
 
 if TYPE_CHECKING:
+    from _typeshed import SupportsWrite
     from ase import Atoms
 
 # A single item `write` and `Writer.write` accept. A `type` statement keeps
@@ -24,7 +25,7 @@ __all__ = ["Writable", "Writer", "write"]
 
 
 def write(
-    path: str | os.PathLike[str] | IO[str] | IO[bytes],
+    path: str | os.PathLike[str] | SupportsWrite[str] | SupportsWrite[bytes],
     obj: Writable | Iterable[Writable],
     *,
     append: bool = False,
@@ -115,7 +116,7 @@ class Writer:
 
     def __init__(
         self,
-        path: str | os.PathLike[str] | IO[str] | IO[bytes],
+        path: str | os.PathLike[str] | SupportsWrite[str] | SupportsWrite[bytes],
         *,
         append: bool = False,
         compression: Compression = "infer",
