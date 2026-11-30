@@ -190,7 +190,10 @@ of a path. Output starts at the stream's current position. A text stream
 encoding, so open a file with `encoding="utf-8"` to match what a path gets.
 oxyz flushes the stream when it finishes but never closes it, and an exception
 the stream raises reaches you unchanged.
-A non-blocking raw stream that cannot accept any bytes raises `BlockingIOError`.
+A binary `write` that returns an integer other than `bool` must return the
+number of bytes consumed; oxyz retries short writes. Other return values
+mean the whole chunk was consumed, except that `None` from a non-blocking
+raw stream raises `BlockingIOError`.
 
 Compression needs a binary stream, and `compression="gzip"` is the only codec a
 stream can take. Archives need a file path. `append=True` is rejected, since a

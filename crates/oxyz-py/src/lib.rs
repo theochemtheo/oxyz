@@ -11,7 +11,7 @@ use pyo3::{
     },
     gc::PyVisit,
     prelude::*,
-    types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple},
+    types::{PyBool, PyBytes, PyDict, PyInt, PyList, PyString, PyTuple},
 };
 
 use oxyz_core::project::{
@@ -1218,7 +1218,7 @@ impl PyWriteState {
 
 const PY_WRITE_BLOCK: usize = 64 * 1024;
 
-/// A Python stream as a byte sink. Only a raw stream's byte count is trusted.
+/// A Python stream as a byte sink.
 struct PyWriteSink {
     // The owner can release the Python references without running callbacks
     // from an encoder's destructor, including during GC.
@@ -1297,18 +1297,23 @@ impl Write for PyWriteSink {
             let stream = state.stream.bind(py);
             let result = stream.call_method1("write", (PyBytes::new(py, buf),));
             let written = state.latch(py, result)?;
-            if !self.raw || written.is_instance_of::<PyBool>() {
-                return Ok(buf.len());
-            }
-            if written.is_none() {
+            if self.raw && written.is_none() {
                 let error = PyBlockingIOError::new_err("raw stream write would block");
                 return state.latch(py, Err(error));
             }
-            // `write_all` resends whatever a raw stream left unwritten.
-            Ok(match written.extract::<usize>() {
-                Ok(count) if count <= buf.len() => count,
-                _ => buf.len(),
-            })
+            if !written.is_instance_of::<PyInt>() || written.is_instance_of::<PyBool>() {
+                return Ok(buf.len());
+            }
+            let result = match written.extract::<usize>() {
+                Ok(0) if !buf.is_empty() => {
+                    Err(PyOSError::new_err("binary stream write made no progress"))
+                }
+                Ok(count) if count <= buf.len() => Ok(count),
+                _ => Err(PyValueError::new_err(
+                    "binary stream write returned an invalid byte count",
+                )),
+            };
+            state.latch(py, result)
         })
     }
 

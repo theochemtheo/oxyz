@@ -446,31 +446,20 @@ class RawReturnsTrue(io.RawIOBase):
         return True
 
 
-class CountsCharacters:
-    """A duck-typed binary stream that returns the decoded character count."""
-
-    def __init__(self) -> None:
-        self.chunks: list[bytes] = []
-
-    def write(self, b: bytes) -> int:
-        self.chunks.append(bytes(b))
-        return len(bytes(b).decode())
-
-
-class ShortWrites(io.RawIOBase):
-    """A raw stream that writes at most seven bytes per call."""
-
+class ShortWrites:
     def __init__(self) -> None:
         super().__init__()
         self.data = bytearray()
-
-    def writable(self) -> bool:
-        return True
 
     def write(self, b: Buffer, /) -> int:
         chunk = bytes(b)[:7]
         self.data += chunk
         return len(chunk)
+
+
+class RawShortWrites(ShortWrites, io.RawIOBase):
+    def writable(self) -> bool:
+        return True
 
 
 class WouldBlock(io.RawIOBase):
@@ -527,18 +516,26 @@ def test_raw_stream_returning_true_gets_every_byte(tmp_path: Path) -> None:
     assert bytes(stream.data) == written_text(frames, tmp_path).encode()
 
 
-def test_stream_returning_a_character_count_gets_every_byte(tmp_path: Path) -> None:
+@pytest.mark.parametrize("stream_type", [ShortWrites, RawShortWrites])
+@pytest.mark.parametrize("compression", ["none", "gzip"])
+@pytest.mark.parametrize("incremental", [False, True])
+def test_binary_stream_short_writes_are_resent(
+    stream_type: type[ShortWrites],
+    compression: Compression,
+    incremental: bool,
+    tmp_path: Path,
+) -> None:
     frames = multibyte_frames()
-    stream = CountsCharacters()
-    oxyz.write(stream, frames)
-    assert b"".join(stream.chunks) == written_text(frames, tmp_path).encode()
-
-
-def test_raw_stream_short_writes_are_resent(tmp_path: Path) -> None:
-    frames = multibyte_frames()
-    stream = ShortWrites()
-    oxyz.write(stream, frames)
-    assert bytes(stream.data) == written_text(frames, tmp_path).encode()
+    stream = stream_type()
+    if incremental:
+        with oxyz.Writer(stream, compression=compression) as writer:
+            writer.write(frames)
+    else:
+        oxyz.write(stream, frames, compression=compression)
+    data = bytes(stream.data)
+    if compression == "gzip":
+        data = gzip.decompress(data)
+    assert data == written_text(frames, tmp_path).encode()
 
 
 def test_unbuffered_file_gets_every_byte(tmp_path: Path) -> None:
