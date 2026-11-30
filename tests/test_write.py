@@ -1,20 +1,29 @@
-"""Writing frames: lossless round-trips, order, append, stdout, codecs, and
-ASE equivalence through `oxyz.ase.from_atoms`.
+"""Writing frames: lossless round-trips, order, append, stdout, streams, codecs,
+and ASE equivalence through `oxyz.ase.from_atoms`.
 """
 
 from __future__ import annotations
 
+import gc
+import gzip
 import importlib.util
+import io
+import sys
+import weakref
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pytest
 
 import oxyz
-from oxyz import ColumnValues, Frame
+from oxyz import ColumnValues, Compression, Frame
+
+if TYPE_CHECKING:
+    from collections.abc import Buffer
 
 DATA_DIR = Path(__file__).parent / "data"
+WATER = Path(__file__).parents[1] / "examples" / "data" / "water.extxyz"
 
 FIXTURES = sorted(
     path.name for path in [*DATA_DIR.glob("*.xyz"), *DATA_DIR.glob("*.extxyz")]
@@ -213,6 +222,570 @@ def test_writer_batch_matches_streaming(batch: int, tmp_path: Path) -> None:
 def test_writer_rejects_zero_batch(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="batch"):
         oxyz.Writer(tmp_path / "x.extxyz", batch=0)
+
+
+def written_text(frames: list[Frame], tmp_path: Path) -> str:
+    """The text `oxyz.write` puts in a plain file for `frames`."""
+    out = tmp_path / "out.extxyz"
+    oxyz.write(out, frames)
+    return out.read_text(encoding="utf-8")
+
+
+def test_write_to_string_io(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    buf = io.StringIO()
+    oxyz.write(buf, frames)
+    assert buf.getvalue() == written_text(frames, tmp_path)
+
+
+def test_write_to_bytes_io(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    buf = io.BytesIO()
+    oxyz.write(buf, frames)
+    assert buf.getvalue() == written_text(frames, tmp_path).encode()
+
+
+def test_gzip_to_bytes_io_round_trips(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    buf = io.BytesIO()
+    oxyz.write(buf, frames, compression="gzip")
+    assert gzip.decompress(buf.getvalue()).decode() == written_text(frames, tmp_path)
+
+
+@pytest.mark.parametrize("threads", [1, 2])
+def test_rejected_write_preserves_gzip_stream(threads: int) -> None:
+    missing_pos = Frame(n_atoms=1, columns={"species": ["H"]}, metadata={})
+    frames = [missing_pos] if threads == 1 else [oxyz.read(WATER, 0), missing_pos]
+    buf = io.BytesIO()
+    buf.write(b"prefix")
+    with pytest.raises(ValueError, match="pos"):
+        oxyz.write(buf, frames, compression="gzip", threads=threads)
+    assert buf.getvalue() == b"prefix"
+
+
+@pytest.mark.parametrize("threads", [1, 2, None])
+def test_stream_output_is_identical_across_threads(
+    threads: int | None, tmp_path: Path
+) -> None:
+    frames = oxyz.read(WATER)
+    buf = io.StringIO()
+    oxyz.write(buf, frames, threads=threads)
+    assert buf.getvalue() == written_text(frames, tmp_path)
+
+
+@pytest.mark.parametrize("mode", ["w", "wb"])
+def test_open_file_keeps_prior_content_first(mode: str, tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    expected = written_text(frames, tmp_path)
+    out = tmp_path / "framed.extxyz"
+    with out.open(mode) as f:
+        f.write("# header\n" if mode == "w" else b"# header\n")
+        oxyz.write(f, frames)
+        f.write("# footer\n" if mode == "w" else b"# footer\n")
+    assert out.read_text(encoding="utf-8") == "# header\n" + expected + "# footer\n"
+
+
+def test_write_to_replaced_sys_stdout(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    frames = oxyz.read(WATER)
+    expected = written_text(frames, tmp_path)
+    oxyz.write(sys.stdout, frames)
+    assert capsys.readouterr().out == expected
+
+
+class BoundedTextStream(io.StringIO):
+    def write(self, s: str, /) -> int:
+        assert len(s.encode()) <= 64 * 1024
+        return super().write(s)
+
+
+class BoundedBinaryStream(io.BytesIO):
+    def write(self, b: Buffer, /) -> int:
+        assert memoryview(b).nbytes <= 64 * 1024
+        return super().write(b)
+
+
+@pytest.mark.parametrize("stream_type", [BoundedTextStream, BoundedBinaryStream])
+@pytest.mark.parametrize("prefix", ["", "x"])
+def test_large_stream_writes_are_bounded(
+    stream_type: type[BoundedTextStream | BoundedBinaryStream],
+    prefix: str,
+    tmp_path: Path,
+) -> None:
+    frame = Frame(
+        n_atoms=1,
+        columns={"species": np.array(["H"]), "pos": np.zeros((1, 3))},
+        metadata={"label": prefix + "😀" * 40_000},
+    )
+    expected = written_text([frame], tmp_path)
+    stream = stream_type()
+    oxyz.write(stream, frame, threads=2)
+    assert stream.getvalue() == (
+        expected if isinstance(stream, io.TextIOBase) else expected.encode()
+    )
+
+
+class RaisesOnWrite(io.BytesIO):
+    """A binary stream whose every `write` raises the same exception."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.error = ValueError("stream refused")
+
+    def write(self, b: object) -> int:
+        raise self.error
+
+
+def test_stream_exception_propagates_unchanged() -> None:
+    stream = RaisesOnWrite()
+    with pytest.raises(ValueError, match="stream refused") as excinfo:
+        oxyz.write(stream, oxyz.read(WATER))
+    assert excinfo.value is stream.error
+
+
+@pytest.mark.parametrize("batch", [None, 2])
+def test_writer_context_keeps_the_stream_exception(batch: int | None) -> None:
+    frames = oxyz.read(WATER) * 200
+    stream = RaisesOnWrite()
+    with (
+        pytest.raises(ValueError, match="stream refused") as excinfo,
+        oxyz.Writer(stream, batch=batch) as writer,
+    ):
+        writer.write(frames)
+    assert excinfo.value is stream.error
+
+
+def test_gzip_finish_keeps_the_stream_exception() -> None:
+    stream = RaisesOnWrite()
+    writer = oxyz.Writer(stream, compression="gzip")
+    writer.write(oxyz.read(WATER))
+    with pytest.raises(ValueError, match="stream refused") as excinfo:
+        writer.close()
+    assert excinfo.value is stream.error
+
+
+@pytest.mark.parametrize("batch", [None, 2])
+def test_writer_write_after_a_caught_error_raises_it_again(batch: int | None) -> None:
+    frames = oxyz.read(WATER) * 200
+    stream = RaisesOnWrite()
+    writer = oxyz.Writer(stream, batch=batch)
+    with pytest.raises(ValueError, match="stream refused"):
+        writer.write(frames)
+    with pytest.raises(ValueError, match="stream refused") as excinfo:
+        writer.write(frames[0])
+    assert excinfo.value is stream.error
+
+
+def test_writer_and_stream_are_collected_after_failed_write() -> None:
+    stream = RaisesOnWrite()
+    writer = oxyz.Writer(stream)
+    with pytest.raises(ValueError, match="stream refused"):
+        writer.write(oxyz.read(WATER) * 200)
+    writer_ref, stream_ref = weakref.ref(writer), weakref.ref(stream)
+    del writer, stream
+    gc.collect()
+    assert writer_ref() is None
+    assert stream_ref() is None
+
+
+def test_writer_and_stream_back_reference_are_collected() -> None:
+    class Stream(io.BytesIO):
+        writer: oxyz.Writer
+
+    stream = Stream()
+    writer = oxyz.Writer(stream)
+    stream.writer = writer
+    writer_ref, stream_ref = weakref.ref(writer), weakref.ref(stream)
+    del writer, stream
+    gc.collect()
+    assert writer_ref() is None
+    assert stream_ref() is None
+
+
+class RaisesOnFlush(io.BytesIO):
+    """A binary stream whose `flush` raises the same exception; it counts calls."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.error = ValueError("flush refused")
+        self.flushes = 0
+
+    def flush(self) -> None:
+        self.flushes += 1
+        raise self.error
+
+
+def test_flush_exception_propagates_unchanged() -> None:
+    stream = RaisesOnFlush()
+    with pytest.raises(ValueError, match="flush refused") as excinfo:
+        oxyz.write(stream, oxyz.read(WATER))
+    assert excinfo.value is stream.error
+    assert stream.flushes == 1
+
+
+def test_writer_is_not_flushed_again_after_flush_raised() -> None:
+    stream = RaisesOnFlush()
+    writer = oxyz.Writer(stream)
+    writer.write(oxyz.read(WATER))
+    with pytest.raises(ValueError, match="flush refused") as excinfo:
+        writer.close()
+    assert excinfo.value is stream.error
+    writer.close()
+    assert stream.flushes == 1
+
+
+def test_writer_close_is_terminal_when_the_final_batch_fails() -> None:
+    frame = Frame(
+        n_atoms=1,
+        columns={"species": ["H"], "pos": np.zeros((1, 3))},
+        metadata={"label": "x" * (64 * 1024)},
+    )
+    stream = RaisesOnWrite()
+    writer = oxyz.Writer(stream, batch=2)
+    writer.write(frame)
+    with pytest.raises(ValueError, match="stream refused") as excinfo:
+        writer.close()
+    assert excinfo.value is stream.error
+    writer.close()
+    with pytest.raises(ValueError, match="closed Writer"):
+        writer.write(frame)
+    assert not stream.closed
+
+
+class AsyncWriteStream:
+    async def write(self, b: bytes, /) -> int:
+        return len(b)
+
+
+class AsyncFlushStream:
+    def __init__(self) -> None:
+        self.buffer = io.BytesIO()
+
+    def write(self, b: bytes, /) -> int:
+        return self.buffer.write(b)
+
+    async def flush(self) -> None:
+        self.buffer.flush()
+
+
+@pytest.mark.parametrize(
+    ("stream_type", "method"),
+    [(AsyncWriteStream, "write"), (AsyncFlushStream, "flush")],
+)
+@pytest.mark.parametrize("incremental", [False, True])
+def test_awaitable_stream_callbacks_are_rejected(
+    stream_type: type[AsyncWriteStream | AsyncFlushStream],
+    method: str,
+    incremental: bool,
+    recwarn: pytest.WarningsRecorder,
+) -> None:
+    stream = stream_type()
+    frames = oxyz.read(WATER)
+    message = rf"{method}\(\) must be synchronous"
+    if incremental:
+        with pytest.raises(TypeError, match=message), oxyz.Writer(stream) as writer:
+            writer.write(frames)
+    else:
+        with pytest.raises(TypeError, match=message):
+            oxyz.write(stream, frames)
+    assert all("was never awaited" not in str(warning.message) for warning in recwarn)
+
+
+class ReturnsTrue(io.BytesIO):
+    """A binary stream whose `write` returns `True` rather than a byte count."""
+
+    def write(self, b: Buffer, /) -> int:
+        super().write(b)
+        return True
+
+
+class RawReturnsTrue(io.RawIOBase):
+    """A raw stream whose `write` keeps everything but returns `True`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.data = bytearray()
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, b: Buffer, /) -> int:
+        self.data += bytes(b)
+        return True
+
+
+class ShortWrites:
+    def __init__(self) -> None:
+        super().__init__()
+        self.data = bytearray()
+        self.offered = 0
+
+    def write(self, b: Buffer, /) -> int:
+        payload = bytes(b)
+        self.offered += len(payload)
+        chunk = payload[:7]
+        self.data += chunk
+        return len(chunk)
+
+
+class RawShortWrites(ShortWrites, io.RawIOBase):
+    def writable(self) -> bool:
+        return True
+
+
+class WouldBlock(io.RawIOBase):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, b: Buffer, /) -> None:
+        self.calls += 1
+
+
+@pytest.mark.parametrize("compression", ["none", "gzip"])
+@pytest.mark.parametrize("incremental", [False, True])
+def test_raw_stream_would_block_is_not_retried(
+    compression: Compression, incremental: bool
+) -> None:
+    frames = oxyz.read(WATER)
+    stream = WouldBlock()
+    if incremental:
+        with (
+            pytest.raises(BlockingIOError, match="would block"),
+            oxyz.Writer(stream, compression=compression) as writer,
+        ):
+            writer.write(frames)
+    else:
+        with pytest.raises(BlockingIOError, match="would block"):
+            oxyz.write(stream, frames, compression=compression)
+    assert stream.calls == 1
+
+
+def multibyte_frames() -> list[Frame]:
+    frame = Frame(
+        n_atoms=1,
+        columns={"species": np.array(["H"]), "pos": np.zeros((1, 3))},
+        metadata={"label": "é…"},
+    )
+    return [frame] * 3
+
+
+def test_binary_stream_returning_true_gets_every_byte(tmp_path: Path) -> None:
+    frames = multibyte_frames()
+    stream = ReturnsTrue()
+    oxyz.write(stream, frames)
+    assert stream.getvalue() == written_text(frames, tmp_path).encode()
+
+
+def test_raw_stream_returning_true_gets_every_byte(tmp_path: Path) -> None:
+    frames = multibyte_frames()
+    stream = RawReturnsTrue()
+    oxyz.write(stream, frames)
+    assert bytes(stream.data) == written_text(frames, tmp_path).encode()
+
+
+class ShortTextWrites(io.StringIO):
+    def __init__(self) -> None:
+        super().__init__()
+        self.offered = 0
+
+    def write(self, s: str, /) -> int:
+        self.offered += len(s)
+        return super().write(s[:5])
+
+
+@pytest.mark.parametrize("incremental", [False, True])
+def test_text_stream_short_writes_are_resent(incremental: bool, tmp_path: Path) -> None:
+    frames = multibyte_frames()
+    stream = ShortTextWrites()
+    if incremental:
+        with oxyz.Writer(stream) as writer:
+            writer.write(frames)
+    else:
+        oxyz.write(stream, frames)
+    assert stream.getvalue() == written_text(frames, tmp_path)
+
+
+@pytest.mark.parametrize("stream_type", [ShortTextWrites, ShortWrites])
+def test_short_write_retries_keep_payload_volume_linear(
+    stream_type: type[ShortTextWrites | ShortWrites], tmp_path: Path
+) -> None:
+    frame = Frame(
+        n_atoms=1,
+        columns={"species": ["H"], "pos": np.zeros((1, 3))},
+        metadata={"label": "é😀" * 2_000},
+    )
+    expected = written_text([frame], tmp_path)
+    stream = stream_type()
+    oxyz.write(stream, frame)
+    if isinstance(stream, ShortTextWrites):
+        assert stream.getvalue() == expected
+        output_units = len(expected)
+    else:
+        encoded = expected.encode()
+        assert bytes(stream.data) == encoded
+        output_units = len(encoded)
+    assert stream.offered <= 4 * output_units
+
+
+@pytest.mark.parametrize("stream_type", [ShortWrites, RawShortWrites])
+@pytest.mark.parametrize("compression", ["none", "gzip"])
+@pytest.mark.parametrize("incremental", [False, True])
+def test_binary_stream_short_writes_are_resent(
+    stream_type: type[ShortWrites],
+    compression: Compression,
+    incremental: bool,
+    tmp_path: Path,
+) -> None:
+    frames = multibyte_frames()
+    stream = stream_type()
+    if incremental:
+        with oxyz.Writer(stream, compression=compression) as writer:
+            writer.write(frames)
+    else:
+        oxyz.write(stream, frames, compression=compression)
+    data = bytes(stream.data)
+    if compression == "gzip":
+        data = gzip.decompress(data)
+    assert data == written_text(frames, tmp_path).encode()
+
+
+def test_unbuffered_file_gets_every_byte(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    out = tmp_path / "raw.extxyz"
+    with out.open("wb", buffering=0) as f:
+        oxyz.write(f, frames)
+    assert out.read_text(encoding="utf-8") == written_text(frames, tmp_path)
+
+
+class CountsFlushes(io.BytesIO):
+    """A binary stream that counts `flush` calls."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.flushes = 0
+
+    def flush(self) -> None:
+        self.flushes += 1
+        super().flush()
+
+
+def test_write_flushes_the_stream() -> None:
+    stream = CountsFlushes()
+    oxyz.write(stream, oxyz.read(WATER))
+    assert stream.flushes == 1
+
+
+def test_writer_close_flushes_the_stream() -> None:
+    stream = CountsFlushes()
+    writer = oxyz.Writer(stream)
+    writer.write(oxyz.read(WATER))
+    assert stream.flushes == 0
+    writer.close()
+    assert stream.flushes == 1
+
+
+def test_append_with_stream_is_rejected() -> None:
+    with pytest.raises(ValueError, match="append"):
+        oxyz.write(io.StringIO(), oxyz.read(WATER), append=True)
+
+
+def test_compressed_text_stream_is_rejected() -> None:
+    with pytest.raises(ValueError, match="binary stream"):
+        oxyz.write(io.StringIO(), oxyz.read(WATER), compression="gzip")
+
+
+@pytest.mark.parametrize("compression", ["zip", "tar", "tar.gz"])
+def test_archive_to_stream_is_rejected(compression: Compression) -> None:
+    with pytest.raises(ValueError, match="needs a file path"):
+        oxyz.write(io.BytesIO(), oxyz.read(WATER), compression=compression)
+
+
+@pytest.mark.parametrize("compression", ["zip", "tar", "tar.gz"])
+def test_archive_to_text_stream_says_it_needs_a_path(compression: Compression) -> None:
+    with pytest.raises(ValueError, match="needs a file path"):
+        oxyz.write(io.StringIO(), oxyz.read(WATER), compression=compression)
+
+
+class FailsOnce(io.StringIO):
+    """A text stream whose first `write` raises; it counts every call."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+
+    def write(self, s: str) -> int:
+        self.calls += 1
+        if self.calls == 1:
+            raise OSError("disk full")
+        return len(s)
+
+
+def test_stream_is_not_written_after_it_raised_in_write() -> None:
+    stream = FailsOnce()
+    with pytest.raises(OSError, match="disk full"):
+        oxyz.write(stream, oxyz.read(WATER))
+    assert stream.calls == 1
+
+
+def test_stream_is_not_written_after_it_raised_in_writer() -> None:
+    stream = FailsOnce()
+    writer = oxyz.Writer(stream)
+    writer.write(oxyz.read(WATER))
+    with pytest.raises(OSError, match="disk full"):
+        writer.close()
+    del writer
+    assert stream.calls == 1
+
+
+@pytest.mark.parametrize("batch", [None, 2])
+def test_writer_to_stream_matches_one_shot(batch: int | None) -> None:
+    frames = oxyz.read(WATER)
+    expected = io.StringIO()
+    oxyz.write(expected, frames)
+    buf = io.StringIO()
+    with oxyz.Writer(buf, batch=batch) as writer:
+        writer.write(frames)
+    assert buf.getvalue() == expected.getvalue()
+
+
+def test_writer_leaves_stream_open() -> None:
+    frames = oxyz.read(WATER)
+    buf = io.StringIO()
+    with oxyz.Writer(buf) as writer:
+        writer.write(frames)
+    assert buf.closed is False
+    assert buf.getvalue()
+    raw = io.BytesIO()
+    writer = oxyz.Writer(raw, compression="gzip")
+    writer.write(frames)
+    writer.close()
+    assert raw.closed is False
+    assert gzip.decompress(raw.getvalue()).decode() == buf.getvalue()
+
+
+def test_writer_rejects_non_path_non_stream() -> None:
+    with pytest.raises(TypeError, match="path or a writable stream"):
+        oxyz.Writer(cast("str", 42))
+
+
+def test_writer_repr_names_the_stream() -> None:
+    buf = io.StringIO()
+    assert repr(oxyz.Writer(buf)).startswith(f"Writer({buf!r}")
+
+
+@pytest.mark.parametrize("target", [42, object(), b"out.xyz"])
+def test_non_path_non_stream_is_rejected(
+    target: object, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(TypeError, match="path or a writable stream"):
+        oxyz.write(cast("str", target), oxyz.read(WATER))
+    assert list(tmp_path.iterdir()) == []
 
 
 ase_only = pytest.mark.skipif(not has_ase, reason="ase not installed")

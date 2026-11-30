@@ -181,6 +181,58 @@ for codec in ("zip", "tar", "tar.gz"):
         raise AssertionError(f"archive stdout was accepted: {codec}")
 ```
 
+## Write to a stream
+
+`oxyz.write` and `oxyz.Writer` accept objects with a synchronous `write`
+method in place of a path. If the stream has a `flush` method, it must also
+be synchronous. Output starts at the stream's current position. A text stream
+(`io.TextIOBase`, such as `io.StringIO` or a file opened with `"w"`) receives
+`str`; any other stream receives `bytes`. A text stream encodes with its own
+encoding, so open a file with `encoding="utf-8"` to match what a path gets.
+oxyz flushes the stream when it finishes but never closes it, and an exception
+the stream raises reaches you unchanged. After a stream fails, the `Writer`
+does not accept more frames.
+If `write` returns an integer other than `bool`, it must report the number of
+units consumed (characters for text, bytes for binary); oxyz retries short
+writes. Other return values mean the whole chunk was consumed, except that
+`None` from a non-blocking raw stream raises `BlockingIOError`.
+
+Compression needs a binary stream, and `compression="gzip"` is the only codec a
+stream can take. Archives need a file path. `append=True` is rejected, since a
+stream is written where it stands.
+
+A parallel one-shot `write` serialises all frames before writing to the
+stream, so an invalid frame leaves the stream untouched. If serialisation
+fails in a serial one-shot `write`, buffered output is discarded, but bytes
+already written to the stream are not rolled back.
+
+```python title="Write to StringIO, to gzip in BytesIO, and to an open file"
+import gzip
+import io
+
+text = io.StringIO()
+oxyz.write(text, frames)
+assert not text.closed
+
+compressed = io.BytesIO()
+with oxyz.Writer(compressed, compression="gzip") as writer:
+    for frame in frames:
+        writer.write(frame)
+assert gzip.decompress(compressed.getvalue()).decode() == text.getvalue()
+
+with Path("open.extxyz").open("w", encoding="utf-8") as handle:
+    handle.write("# header\n")
+    oxyz.write(handle, frames)
+assert Path("open.extxyz").read_text(encoding="utf-8").startswith("# header\n")
+
+try:
+    oxyz.write(io.StringIO(), frames, compression="gzip")
+except ValueError:
+    pass
+else:
+    raise AssertionError("compressed text stream was accepted")
+```
+
 ## What a round trip preserves
 
 The encoder uses shortest-round-trippable real values. It writes columns in

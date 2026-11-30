@@ -122,6 +122,9 @@ pub enum ExtxyzError {
     #[error("append mode is not supported for {codec} output")]
     AppendUnsupported { codec: &'static str },
 
+    #[error("{codec} output needs a file path, not a stream")]
+    ArchiveNeedsPath { codec: &'static str },
+
     #[error("writing zstd output (.zst, .tar.zst) is not yet supported")]
     ZstdWriteUnsupported,
 

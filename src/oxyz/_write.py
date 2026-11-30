@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import os
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Self, cast
 
@@ -12,8 +14,9 @@ from oxyz._convert import FieldError
 from oxyz._frames import ColumnValues, Compression, Frame, MetadataValue
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from typing import TextIO
 
+    from _typeshed import SupportsWrite
     from ase import Atoms
 
 # A single item `write` and `Writer.write` accept. A `type` statement keeps
@@ -24,7 +27,7 @@ __all__ = ["Writable", "Writer", "write"]
 
 
 def write(
-    path: str | Path,
+    path: str | os.PathLike[str] | io.TextIOBase | TextIO | SupportsWrite[bytes],
     obj: Writable | Iterable[Writable],
     *,
     append: bool = False,
@@ -32,7 +35,7 @@ def write(
     level: int | None = None,
     threads: int | None = None,
 ) -> None:
-    """Write frames to `path`, encoding from the path's extension (overridable).
+    """Write frames to a path or a stream; a path's extension picks the codec.
 
     Columns are written `species`, `pos`, then the rest; the comment line
     `Lattice`, `pbc`, `Properties`, then the remaining metadata. Reals use the
@@ -41,15 +44,20 @@ def write(
 
     Parameters
     ----------
-    path : str or Path
+    path : str, path-like, or writable stream
         Output location. The codec follows the extension (`.xyz`, `.extxyz`,
         `.gz`, `.zip`, `.tar`, `.tar.gz`) unless `compression` overrides it.
-        `"-"` writes to stdout.
+        `"-"` writes to stdout. An object with a `write` method is a stream,
+        written from its current position: a text stream (`io.TextIOBase`,
+        such as `io.StringIO` or `sys.stdout`) is sent `str`, any other is
+        sent `bytes`. A stream is written plain unless `compression="gzip"`,
+        which needs a binary stream; archives need a path. The stream is
+        flushed but never closed.
     obj : Writable or iterable of Writable
         A single `Frame`/`ase.Atoms`, or an iterable mixing them.
     append : bool, optional
-        Add to an existing plain or gzip file. Rejected for archives and
-        stdout.
+        Add to an existing plain or gzip file. Rejected for archives, stdout
+        and streams.
     compression : Compression, optional
         Codec, overriding the one inferred from `path`. zstd cannot be
         written.
@@ -69,16 +77,31 @@ def write(
     ...     oxyz.write(out, frames)
     ...     len(oxyz.read(out))
     3
+
+    A stream takes the same frames:
+
+    >>> import io
+    >>> buf = io.StringIO()
+    >>> oxyz.write(buf, frames[0])
+    >>> buf.getvalue().splitlines()[0]
+    '3'
     """
-    payloads = [_payload(item) for item in _items(obj)]
-    _rust.write(str(path), payloads, compression, level, append, threads)
+    target = _as_path(path)
+    if target is None:
+        text = _check_stream_options(path, append=append, compression=compression)
+        payloads = [_payload(item) for item in _items(obj)]
+        _rust.write_stream(path, payloads, text, compression, level, threads)
+    else:
+        payloads = [_payload(item) for item in _items(obj)]
+        _rust.write(target, payloads, compression, level, append, threads)
 
 
 class Writer:
     """Write frames incrementally, in bounded memory for the streaming codecs.
 
-    A context manager; exiting, or `close`, finalises the file. Options and
-    accepted items match `write`.
+    A context manager; exiting, or `close`, finalises the output. The target
+    is a path or a writable stream, and options and accepted items match
+    `write`.
 
     Examples
     --------
@@ -95,23 +118,24 @@ class Writer:
 
     def __init__(
         self,
-        path: str | Path,
+        path: str | os.PathLike[str] | io.TextIOBase | TextIO | SupportsWrite[bytes],
         *,
         append: bool = False,
         compression: Compression = "infer",
         level: int | None = None,
         batch: int | None = None,
     ) -> None:
-        """Open `path` for incremental writing.
+        """Open `path`, or a stream, for incremental writing.
 
         Parameters
         ----------
-        path : str or Path
+        path : str, path-like, or writable stream
             Output location. The codec follows the extension unless
-            `compression` overrides it.
+            `compression` overrides it. A stream is written from its current
+            position and flushed on `close`, never closed; see `write`.
         append : bool, optional
-            Add to an existing plain or gzip file. Rejected for archives and
-            stdout.
+            Add to an existing plain or gzip file. Rejected for archives,
+            stdout and streams.
         compression : Compression, optional
             Codec, overriding the one inferred from `path`.
         level : int, optional
@@ -121,8 +145,16 @@ class Writer:
             `None` (the default) writes each frame as it comes. The output is
             identical.
         """
-        self._inner = _rust.FrameWriter(str(path), compression, level, append, batch)
-        self._path = str(path)
+        target = _as_path(path)
+        if target is None:
+            text = _check_stream_options(path, append=append, compression=compression)
+            self._inner = _rust.FrameWriter.to_stream(
+                path, text, compression, level, batch
+            )
+            self._path = repr(path)
+        else:
+            self._inner = _rust.FrameWriter(target, compression, level, append, batch)
+            self._path = repr(target)
         options = {
             "append": (append, False),
             "compression": (compression, "infer"),
@@ -141,7 +173,7 @@ class Writer:
         """Name the file, its non-default options, and progress so far."""
         closed = ", closed=True" if self._closed else ""
         return (
-            f"Writer({self._path!r}{self._options}, "
+            f"Writer({self._path}{self._options}, "
             f"frames_written={self._frames_written}{closed})"
         )
 
@@ -152,17 +184,52 @@ class Writer:
             self._frames_written += 1
 
     def close(self) -> None:
-        """Finalise the encoder and close the file. Idempotent."""
-        self._inner.close()
-        self._closed = True
+        """Finalise the encoder and close the file; a stream is flushed, not closed.
+
+        Further calls do nothing, even if finalisation failed.
+        """
+        try:
+            self._inner.close()
+        finally:
+            self._closed = True
 
     def __enter__(self) -> Self:
         """Return `self`; writing happens via `write`."""
         return self
 
     def __exit__(self, *exc: object) -> None:
-        """Finalise and close the file, via `close`."""
+        """Finalise the output, via `close`."""
         self.close()
+
+
+def _as_path(path: object) -> str | None:
+    """Return `path` as a filesystem path, or `None` for a writable stream.
+
+    Raises `TypeError` for anything else, a bytes path included.
+    """
+    if isinstance(path, (str, os.PathLike)):
+        fspath = os.fspath(path)
+        if isinstance(fspath, str):
+            return fspath
+    elif callable(getattr(path, "write", None)):
+        return None
+    raise TypeError(
+        f"write needs a path or a writable stream, not {type(path).__name__}"
+    )
+
+
+def _check_stream_options(
+    stream: object, *, append: bool, compression: Compression
+) -> bool:
+    """Reject options a stream cannot take; return whether it is a text stream."""
+    if append:
+        raise ValueError(
+            "append applies to paths; a stream is written at its current position"
+        )
+    text = isinstance(stream, io.TextIOBase)
+    if text and compression == "gzip":
+        raise ValueError("compressed output needs a binary stream, not a text stream")
+    return text
 
 
 def _items(obj: Writable | Iterable[Writable]) -> list[Writable]:

@@ -357,6 +357,16 @@ def write(
 ) -> None:
     """Write frames to `path`; the bytes do not depend on `threads`."""
 
+def write_stream(
+    stream: object,
+    frames: list[FrameData],
+    text: bool,
+    compression: str = "infer",
+    level: int | None = None,
+    threads: int | None = None,
+) -> None:
+    """Write frames to `stream` as `str` if `text`, else `bytes`; never closes it."""
+
 @final
 class FrameWriter:
     """Incremental writer behind `oxyz.Writer`.
@@ -371,6 +381,14 @@ class FrameWriter:
         compression: str = "infer",
         level: int | None = None,
         append: bool = False,
+        batch: int | None = None,
+    ) -> FrameWriter: ...
+    @staticmethod
+    def to_stream(
+        stream: object,
+        text: bool,
+        compression: str = "infer",
+        level: int | None = None,
         batch: int | None = None,
     ) -> FrameWriter: ...
     def write(self, frame: FrameData) -> None: ...

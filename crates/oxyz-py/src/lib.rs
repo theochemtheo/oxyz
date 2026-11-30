@@ -1,13 +1,17 @@
-use std::io::{Cursor, Read, Seek, SeekFrom};
+use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, Weak};
 
 use ndarray::Array2;
 use numpy::{Element, IntoPyArray, PyArray1, PyArrayDyn, PyArrayMethods};
 use pyo3::{
-    create_exception,
-    exceptions::{PyIndexError, PyOSError, PyTypeError, PyValueError},
+    PyTraverseError, create_exception,
+    exceptions::{
+        PyBaseException, PyBlockingIOError, PyIndexError, PyOSError, PyTypeError, PyValueError,
+    },
+    gc::PyVisit,
     prelude::*,
-    types::{PyBytes, PyDict, PyList, PyString, PyTuple},
+    types::{PyBool, PyBytes, PyDict, PyInt, PyList, PyString, PyStringMethods, PyTuple},
 };
 
 use oxyz_core::project::{
@@ -18,7 +22,7 @@ use oxyz_core::schema::{ColumnSchema, MetadataSchema, Schema, ValueType};
 use oxyz_core::{
     Batch, ByteSource, Codec, Column, ColumnData, ColumnKind, Compression, DecodedReader,
     ExtxyzError, Frame, FrameSink, TarInner, Value, detect_codec_name, open_decoded, wrap_stream,
-    wrap_tar, wrap_zip, write_frames, write_frames_parallel,
+    wrap_tar, wrap_zip, write_frames, write_frames_parallel, write_frames_parallel_to_writer,
 };
 
 /// Map the Python `compression` string to the core selector; tar spellings
@@ -1148,11 +1152,272 @@ fn write(
     .map_err(extxyz_error_to_py)
 }
 
+/// Write a list of `{"n_atoms", "columns", "metadata"}` dicts to a Python
+/// stream: `str` when `text`, `bytes` otherwise. Output starts at the
+/// stream's position; the stream is flushed, never closed. An exception the
+/// stream raises reaches the caller unchanged.
+#[pyfunction]
+#[pyo3(signature = (stream, frames, text, compression="infer", level=None, threads=None))]
+fn write_stream(
+    py: Python<'_>,
+    stream: Py<PyAny>,
+    frames: Vec<Bound<'_, PyDict>>,
+    text: bool,
+    compression: &str,
+    level: Option<i32>,
+    threads: Option<usize>,
+) -> PyResult<()> {
+    let compression = parse_compression(compression)?;
+    let frames = frames
+        .iter()
+        .map(pydict_to_frame)
+        .collect::<PyResult<Vec<_>>>()?;
+    let state = PyWriteState::new(stream);
+    let sink = Box::new(PyWriteSink::new(py, &state, text)?);
+    py.detach(move || {
+        if threads == Some(1) {
+            let mut out = FrameSink::from_writer(sink, compression, level)?;
+            if let Err(error) = frames.iter().try_for_each(|frame| out.write(frame)) {
+                drop(state);
+                return Err(error);
+            }
+            out.finish()
+        } else {
+            write_frames_parallel_to_writer(sink, &frames, compression, level, threads)
+        }
+    })
+    .map_err(extxyz_error_to_py)
+}
+
+struct PyWriteState {
+    stream: Py<PyAny>,
+    failed: OnceLock<Py<PyBaseException>>,
+}
+
+impl PyWriteState {
+    fn new(stream: Py<PyAny>) -> Arc<Self> {
+        Arc::new(Self {
+            stream,
+            failed: OnceLock::new(),
+        })
+    }
+
+    fn latch<T>(&self, py: Python<'_>, result: PyResult<T>) -> std::io::Result<T> {
+        result.map_err(|error| {
+            let _ = self.failed.set(error.clone_ref(py).into_value(py));
+            std::io::Error::other(error)
+        })
+    }
+
+    fn write_str(&self, py: Python<'_>, mut text: &str, limit: &mut usize) -> std::io::Result<()> {
+        let stream = self.stream.bind(py);
+        while !text.is_empty() {
+            let mut end = text.len().min(*limit);
+            while !text.is_char_boundary(end) {
+                end += 1;
+            }
+            let prefix = &text[..end];
+            let chunk = PyString::new(py, prefix);
+            let len = self.latch(py, chunk.code_point_len())?;
+            let written = self.latch(py, stream.call_method1("write", (chunk,)))?;
+            let count = self.latch(py, write_count(&written, len))?;
+            let bytes_written = if count == len {
+                end
+            } else {
+                prefix
+                    .char_indices()
+                    .nth(count)
+                    .expect("short character count")
+                    .0
+            };
+            update_write_limit(limit, end, bytes_written);
+            text = &text[bytes_written..];
+        }
+        Ok(())
+    }
+
+    fn check_not_failed(&self, py: Python<'_>) -> PyResult<()> {
+        match self.failed.get() {
+            Some(error) => Err(PyErr::from_value(error.bind(py).clone().into_any())),
+            None => Ok(()),
+        }
+    }
+}
+
+fn require_synchronous(result: &Bound<'_, PyAny>, method: &str) -> PyResult<()> {
+    if result.is_none() || result.is_instance_of::<PyBool>() {
+        return Ok(());
+    }
+    let inspect = result.py().import("inspect")?;
+    if !inspect
+        .call_method1("isawaitable", (result,))?
+        .is_truthy()?
+    {
+        return Ok(());
+    }
+    if inspect
+        .call_method1("iscoroutine", (result,))?
+        .is_truthy()?
+        && inspect
+            .call_method1("getcoroutinestate", (result,))?
+            .eq("CORO_CREATED")?
+    {
+        let _ = result.call_method0("close");
+    }
+    Err(PyTypeError::new_err(format!(
+        "stream {method}() must be synchronous"
+    )))
+}
+
+fn write_count(written: &Bound<'_, PyAny>, len: usize) -> PyResult<usize> {
+    if !written.is_exact_instance_of::<PyInt>() {
+        require_synchronous(written, "write")?;
+        if !written.is_instance_of::<PyInt>() || written.is_instance_of::<PyBool>() {
+            return Ok(len);
+        }
+    }
+    match written.extract::<usize>() {
+        Ok(0) if len != 0 => Err(PyOSError::new_err("stream write made no progress")),
+        Ok(count) if count <= len => Ok(count),
+        _ => Err(PyValueError::new_err(
+            "stream write returned an invalid count",
+        )),
+    }
+}
+
+const PY_WRITE_BLOCK: usize = 64 * 1024;
+
+fn update_write_limit(limit: &mut usize, offered: usize, written: usize) {
+    if written < offered {
+        *limit = written;
+    } else if *limit < PY_WRITE_BLOCK && offered >= *limit {
+        *limit = (*limit * 2).min(PY_WRITE_BLOCK);
+    }
+}
+
+/// A Python stream as a byte sink.
+struct PyWriteSink {
+    // The owner can release the Python references without running callbacks
+    // from an encoder's destructor, including during GC.
+    state: Weak<PyWriteState>,
+    text: bool,
+    raw: bool,
+    write_limit: usize,
+    pending: [u8; 4],
+    pending_len: usize,
+}
+
+impl PyWriteSink {
+    fn new(py: Python<'_>, state: &Arc<PyWriteState>, text: bool) -> PyResult<Self> {
+        let raw_base = py.import("io")?.getattr("RawIOBase")?;
+        let raw = state.stream.bind(py).is_instance(&raw_base)?;
+        Ok(Self {
+            state: Arc::downgrade(state),
+            text,
+            raw,
+            write_limit: PY_WRITE_BLOCK,
+            pending: [0; 4],
+            pending_len: 0,
+        })
+    }
+
+    fn write_text(
+        &mut self,
+        py: Python<'_>,
+        state: &PyWriteState,
+        mut buf: &[u8],
+    ) -> std::io::Result<()> {
+        if self.pending_len > 0 {
+            let width = self.pending[0].leading_ones() as usize;
+            let take = (width - self.pending_len).min(buf.len());
+            let end = self.pending_len + take;
+            self.pending[self.pending_len..end].copy_from_slice(&buf[..take]);
+            self.pending_len = end;
+            if end < width {
+                return Ok(());
+            }
+            let text = std::str::from_utf8(&self.pending[..width])
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+            state.write_str(py, text, &mut self.write_limit)?;
+            self.pending_len = 0;
+            buf = &buf[take..];
+        }
+        let text = match std::str::from_utf8(buf) {
+            Ok(text) => text,
+            Err(error) if error.error_len().is_none() => {
+                let (valid, suffix) = buf.split_at(error.valid_up_to());
+                self.pending[..suffix.len()].copy_from_slice(suffix);
+                self.pending_len = suffix.len();
+                // SAFETY: `valid_up_to` identifies the prefix already checked above.
+                unsafe { std::str::from_utf8_unchecked(valid) }
+            }
+            Err(error) => {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, error));
+            }
+        };
+        state.write_str(py, text, &mut self.write_limit)
+    }
+}
+
+impl Write for PyWriteSink {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let limit = if self.text {
+            PY_WRITE_BLOCK
+        } else {
+            self.write_limit
+        };
+        let buf = &buf[..buf.len().min(limit)];
+        let state = self.state.upgrade().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        Python::attach(|py| {
+            state.check_not_failed(py).map_err(std::io::Error::other)?;
+            if self.text {
+                self.write_text(py, &state, buf)?;
+                return Ok(buf.len());
+            }
+            let stream = state.stream.bind(py);
+            let result = stream.call_method1("write", (PyBytes::new(py, buf),));
+            let written = state.latch(py, result)?;
+            if self.raw && written.is_none() {
+                let error = PyBlockingIOError::new_err("raw stream write would block");
+                return state.latch(py, Err(error));
+            }
+            let count = state.latch(py, write_count(&written, buf.len()))?;
+            update_write_limit(&mut self.write_limit, buf.len(), count);
+            Ok(count)
+        })
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        let state = self.state.upgrade().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        Python::attach(|py| {
+            state.check_not_failed(py).map_err(std::io::Error::other)?;
+            if self.pending_len != 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "output ended inside a UTF-8 sequence",
+                ));
+            }
+            let stream = state.stream.bind(py);
+            let result = stream.hasattr("flush").and_then(|has| {
+                if has {
+                    let result = stream.call_method0("flush")?;
+                    require_synchronous(&result, "flush")
+                } else {
+                    Ok(())
+                }
+            });
+            state.latch(py, result)
+        })
+    }
+}
+
 /// Incremental writer behind `oxyz.Writer`. `batch=None` streams each frame
 /// in constant memory; `batch=Some(n)` buffers `n` frames and serialises each
 /// full batch in parallel. The bytes are identical either way.
 #[pyclass]
 struct FrameWriter {
+    // Own the Python references and release them before dropping the sink.
+    stream: Option<Arc<PyWriteState>>,
     // `None` once closed, so a write after close is caught.
     sink: Option<FrameSink>,
     batch: Option<usize>,
@@ -1177,6 +1442,38 @@ impl FrameWriter {
         let sink =
             FrameSink::create(&path, compression, level, append).map_err(extxyz_error_to_py)?;
         Ok(FrameWriter {
+            stream: None,
+            sink: Some(sink),
+            batch,
+            buffer: Vec::new(),
+        })
+    }
+
+    /// A writer onto a Python stream: `str` when `text`, `bytes` otherwise.
+    /// The stream is flushed on close, never closed.
+    #[staticmethod]
+    #[pyo3(signature = (stream, text, compression="infer", level=None, batch=None))]
+    fn to_stream(
+        py: Python<'_>,
+        stream: Py<PyAny>,
+        text: bool,
+        compression: &str,
+        level: Option<i32>,
+        batch: Option<usize>,
+    ) -> PyResult<Self> {
+        if batch == Some(0) {
+            return Err(PyValueError::new_err("Writer batch must be at least 1"));
+        }
+        let compression = parse_compression(compression)?;
+        let state = PyWriteState::new(stream);
+        let sink = FrameSink::from_writer(
+            Box::new(PyWriteSink::new(py, &state, text)?),
+            compression,
+            level,
+        )
+        .map_err(extxyz_error_to_py)?;
+        Ok(FrameWriter {
+            stream: Some(state),
             sink: Some(sink),
             batch,
             buffer: Vec::new(),
@@ -1184,12 +1481,14 @@ impl FrameWriter {
     }
 
     fn write(&mut self, py: Python<'_>, frame: Bound<'_, PyDict>) -> PyResult<()> {
+        if let Some(state) = &self.stream {
+            state.check_not_failed(py)?;
+        }
+        let batch = self.batch;
+        let sink = self.sink_mut()?;
         let frame = pydict_to_frame(&frame)?;
-        match self.batch {
-            None => {
-                let sink = self.sink_mut()?;
-                py.detach(|| sink.write(&frame)).map_err(extxyz_error_to_py)
-            }
+        match batch {
+            None => py.detach(|| sink.write(&frame)).map_err(extxyz_error_to_py),
             Some(batch) => {
                 self.buffer.push(frame);
                 if self.buffer.len() >= batch {
@@ -1201,11 +1500,34 @@ impl FrameWriter {
     }
 
     fn close(&mut self, py: Python<'_>) -> PyResult<()> {
-        self.flush(py)?;
-        if let Some(sink) = self.sink.take() {
-            py.detach(|| sink.finish()).map_err(extxyz_error_to_py)?;
+        if let Err(error) = self.flush(py) {
+            self.stream = None;
+            let sink = self.sink.take();
+            py.detach(|| drop(sink));
+            return Err(error);
+        }
+        let result = if let Some(sink) = self.sink.take() {
+            py.detach(|| sink.finish()).map_err(extxyz_error_to_py)
+        } else {
+            Ok(())
+        };
+        self.stream = None;
+        result
+    }
+
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        if let Some(state) = &self.stream {
+            visit.call(&state.stream)?;
+            if let Some(error) = state.failed.get() {
+                visit.call(error)?;
+            }
         }
         Ok(())
+    }
+
+    fn __clear__(&mut self) {
+        self.stream = None;
+        self.sink = None;
     }
 }
 
@@ -1661,7 +1983,15 @@ fn extxyz_error_to_py(error: ExtxyzError) -> PyErr {
 
     // I/O and out-of-range keep their stdlib exception types.
     match inner {
-        ExtxyzError::Io(io_error) => return PyOSError::new_err(io_error.to_string()),
+        ExtxyzError::Io(io_error) => {
+            if let Some(err) = io_error
+                .get_ref()
+                .and_then(|source| source.downcast_ref::<PyErr>())
+            {
+                return Python::attach(|py| err.clone_ref(py));
+            }
+            return PyOSError::new_err(io_error.to_string());
+        }
         ExtxyzError::FrameOutOfRange { .. } => return PyIndexError::new_err(error.to_string()),
         // Request errors, not content errors: no frame location to attach.
         ExtxyzError::MemberNotFound { .. }
@@ -1672,6 +2002,7 @@ fn extxyz_error_to_py(error: ExtxyzError) -> PyErr {
         | ExtxyzError::MissingRequiredColumn { .. }
         | ExtxyzError::AppendUnsupported { .. }
         | ExtxyzError::ZstdWriteUnsupported
+        | ExtxyzError::ArchiveNeedsPath { .. }
         | ExtxyzError::InvalidCompressionLevel { .. } => {
             return PyValueError::new_err(error.to_string());
         }
@@ -1754,6 +2085,7 @@ fn _rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(scan, m)?)?;
     m.add_function(wrap_pyfunction!(is_compressed, m)?)?;
     m.add_function(wrap_pyfunction!(write, m)?)?;
+    m.add_function(wrap_pyfunction!(write_stream, m)?)?;
     m.add_function(wrap_pyfunction!(detect_codec, m)?)?;
     m.add_function(wrap_pyfunction!(read_frames_reader, m)?)?;
     m.add_function(wrap_pyfunction!(read_first_frame_reader, m)?)?;
