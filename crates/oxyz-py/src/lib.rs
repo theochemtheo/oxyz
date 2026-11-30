@@ -5,7 +5,7 @@ use ndarray::Array2;
 use numpy::{Element, IntoPyArray, PyArray1, PyArrayDyn, PyArrayMethods};
 use pyo3::{
     create_exception,
-    exceptions::{PyIndexError, PyOSError, PyTypeError, PyValueError},
+    exceptions::{PyBlockingIOError, PyIndexError, PyOSError, PyTypeError, PyValueError},
     prelude::*,
     types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple},
 };
@@ -1232,6 +1232,10 @@ impl Write for PyWriteSink {
                 let written = self.latch(py, result)?;
                 if !self.raw || written.is_instance_of::<PyBool>() {
                     return Ok(buf.len());
+                }
+                if written.is_none() {
+                    let error = PyBlockingIOError::new_err("raw stream write would block");
+                    return self.latch(py, Err(error));
                 }
                 // `write_all` resends whatever a raw stream left unwritten.
                 return Ok(match written.extract::<usize>() {

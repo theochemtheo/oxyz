@@ -427,6 +427,37 @@ class ShortWrites(io.RawIOBase):
         return len(chunk)
 
 
+class WouldBlock(io.RawIOBase):
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls = 0
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, b: Buffer, /) -> None:
+        self.calls += 1
+
+
+@pytest.mark.parametrize("compression", ["none", "gzip"])
+@pytest.mark.parametrize("incremental", [False, True])
+def test_raw_stream_would_block_is_not_retried(
+    compression: Compression, incremental: bool
+) -> None:
+    frames = oxyz.read(WATER)
+    stream = WouldBlock()
+    if incremental:
+        with (
+            pytest.raises(BlockingIOError, match="would block"),
+            oxyz.Writer(stream, compression=compression) as writer,
+        ):
+            writer.write(frames)
+    else:
+        with pytest.raises(BlockingIOError, match="would block"):
+            oxyz.write(stream, frames, compression=compression)
+    assert stream.calls == 1
+
+
 def multibyte_frames() -> list[Frame]:
     frame = Frame(
         n_atoms=1,
