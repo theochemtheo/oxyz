@@ -11,7 +11,9 @@ use pyo3::{
     },
     gc::PyVisit,
     prelude::*,
-    types::{PyBool, PyBytes, PyDict, PyInt, PyList, PyString, PyStringMethods, PyTuple},
+    types::{
+        PyBool, PyBytes, PyDict, PyInt, PyList, PyString, PyStringMethods, PyTraceback, PyTuple,
+    },
 };
 
 use oxyz_core::project::{
@@ -1191,7 +1193,14 @@ fn write_stream(
 
 struct PyWriteState {
     stream: Py<PyAny>,
-    failed: OnceLock<Py<PyBaseException>>,
+    failed: OnceLock<StreamFailure>,
+}
+
+/// The stream's first exception and its traceback as raised, before any
+/// re-raise extends it.
+struct StreamFailure {
+    error: Py<PyBaseException>,
+    traceback: Option<Py<PyTraceback>>,
 }
 
 impl PyWriteState {
@@ -1204,7 +1213,12 @@ impl PyWriteState {
 
     fn latch<T>(&self, py: Python<'_>, result: PyResult<T>) -> std::io::Result<T> {
         result.map_err(|error| {
-            let _ = self.failed.set(error.clone_ref(py).into_value(py));
+            let traceback = error.traceback(py).map(Bound::unbind);
+            let value = error.clone_ref(py).into_value(py);
+            let _ = self.failed.set(StreamFailure {
+                error: value,
+                traceback,
+            });
             std::io::Error::other(error)
         })
     }
@@ -1237,10 +1251,18 @@ impl PyWriteState {
     }
 
     fn check_not_failed(&self, py: Python<'_>) -> PyResult<()> {
-        match self.failed.get() {
-            Some(error) => Err(PyErr::from_value(error.bind(py).clone().into_any())),
-            None => Ok(()),
-        }
+        let Some(failure) = self.failed.get() else {
+            return Ok(());
+        };
+        let error = failure.error.bind(py);
+        error.setattr(
+            "__traceback__",
+            failure
+                .traceback
+                .as_ref()
+                .map(|traceback| traceback.bind(py)),
+        )?;
+        Err(PyErr::from_value(error.clone().into_any()))
     }
 }
 
@@ -1518,8 +1540,9 @@ impl FrameWriter {
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         if let Some(state) = &self.stream {
             visit.call(&state.stream)?;
-            if let Some(error) = state.failed.get() {
-                visit.call(error)?;
+            if let Some(failure) = state.failed.get() {
+                visit.call(&failure.error)?;
+                visit.call(failure.traceback.as_ref())?;
             }
         }
         Ok(())

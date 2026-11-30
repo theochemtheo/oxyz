@@ -14,6 +14,8 @@ from oxyz._convert import FieldError
 from oxyz._frames import ColumnValues, Compression, Frame, MetadataValue
 
 if TYPE_CHECKING:
+    from types import TracebackType
+
     from _typeshed import SupportsWrite
     from ase import Atoms
 
@@ -196,9 +198,21 @@ class Writer:
         """Return `self`; writing happens via `write`."""
         return self
 
-    def __exit__(self, *exc: object) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         """Finalise the output, via `close`."""
-        self.close()
+        try:
+            self.close()
+        except BaseException as error:
+            # The stream's exception is already propagating; re-raising it
+            # would replace the traceback that names the failing `write`.
+            if error is not exc:
+                raise
+            error.__traceback__ = tb
 
 
 def _as_path(path: object) -> str | None:

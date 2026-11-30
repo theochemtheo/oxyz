@@ -10,6 +10,7 @@ import importlib.util
 import io
 import sys
 import tempfile
+import traceback
 import weakref
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -357,6 +358,24 @@ def test_writer_context_keeps_the_stream_exception(batch: int | None) -> None:
     assert excinfo.value is stream.error
 
 
+@pytest.mark.parametrize("batch", [None, 2])
+def test_writer_context_traceback_points_at_the_failing_write(
+    batch: int | None,
+) -> None:
+    stream = RaisesOnWrite()
+    with (
+        pytest.raises(ValueError, match="stream refused") as excinfo,
+        oxyz.Writer(stream, batch=batch) as writer,
+    ):
+        writer.write(oxyz.read(WATER) * 200)
+    names = [f.name for f in traceback.extract_tb(excinfo.value.__traceback__)]
+    assert names == [
+        "test_writer_context_traceback_points_at_the_failing_write",
+        "write",
+        "write",
+    ]
+
+
 def test_gzip_finish_keeps_the_stream_exception() -> None:
     stream = RaisesOnWrite()
     writer = oxyz.Writer(stream, compression="gzip")
@@ -376,6 +395,23 @@ def test_writer_write_after_a_caught_error_raises_it_again(batch: int | None) ->
     with pytest.raises(ValueError, match="stream refused") as excinfo:
         writer.write(frames[0])
     assert excinfo.value is stream.error
+
+
+@pytest.mark.parametrize("batch", [None, 2])
+def test_reraised_stream_exception_keeps_its_traceback(batch: int | None) -> None:
+    stream = RaisesOnWrite()
+    writer = oxyz.Writer(stream, batch=batch)
+    with pytest.raises(ValueError, match="stream refused"):
+        writer.write(oxyz.read(WATER) * 200)
+    for _ in range(2):
+        with pytest.raises(ValueError, match="stream refused") as excinfo:
+            writer.write(oxyz.read(WATER, 0))
+    own = [
+        frame.name
+        for frame in traceback.extract_tb(excinfo.value.__traceback__)
+        if frame.filename == __file__
+    ]
+    assert own == ["test_reraised_stream_exception_keeps_its_traceback", "write"]
 
 
 def test_writer_and_stream_are_collected_after_failed_write() -> None:
