@@ -11,7 +11,7 @@ use pyo3::{
     },
     gc::PyVisit,
     prelude::*,
-    types::{PyBool, PyBytes, PyDict, PyInt, PyList, PyString, PyTuple},
+    types::{PyBool, PyBytes, PyDict, PyInt, PyList, PyString, PyStringMethods, PyTuple},
 };
 
 use oxyz_core::project::{
@@ -1206,11 +1206,43 @@ impl PyWriteState {
         })
     }
 
+    fn write_str(&self, py: Python<'_>, mut text: &str) -> std::io::Result<()> {
+        let stream = self.stream.bind(py);
+        while !text.is_empty() {
+            let chunk = PyString::new(py, text);
+            let len = self.latch(py, chunk.code_point_len())?;
+            let written = self.latch(py, stream.call_method1("write", (chunk,)))?;
+            let count = self.latch(py, write_count(&written, len))?;
+            if count == len {
+                break;
+            }
+            let (offset, _) = text
+                .char_indices()
+                .nth(count)
+                .expect("short character count");
+            text = &text[offset..];
+        }
+        Ok(())
+    }
+
     fn check_not_failed(&self, py: Python<'_>) -> PyResult<()> {
         match self.failed.get() {
             Some(error) => Err(PyErr::from_value(error.bind(py).clone().into_any())),
             None => Ok(()),
         }
+    }
+}
+
+fn write_count(written: &Bound<'_, PyAny>, len: usize) -> PyResult<usize> {
+    if !written.is_instance_of::<PyInt>() || written.is_instance_of::<PyBool>() {
+        return Ok(len);
+    }
+    match written.extract::<usize>() {
+        Ok(0) if len != 0 => Err(PyOSError::new_err("stream write made no progress")),
+        Ok(count) if count <= len => Ok(count),
+        _ => Err(PyValueError::new_err(
+            "stream write returned an invalid count",
+        )),
     }
 }
 
@@ -1246,7 +1278,6 @@ impl PyWriteSink {
         state: &PyWriteState,
         mut buf: &[u8],
     ) -> std::io::Result<()> {
-        let stream = state.stream.bind(py);
         if self.pending_len > 0 {
             let width = self.pending[0].leading_ones() as usize;
             let take = (width - self.pending_len).min(buf.len());
@@ -1258,7 +1289,7 @@ impl PyWriteSink {
             }
             let text = std::str::from_utf8(&self.pending[..width])
                 .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-            state.latch(py, stream.call_method1("write", (PyString::new(py, text),)))?;
+            state.write_str(py, text)?;
             self.pending_len = 0;
             buf = &buf[take..];
         }
@@ -1275,10 +1306,7 @@ impl PyWriteSink {
                 return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, error));
             }
         };
-        if !text.is_empty() {
-            state.latch(py, stream.call_method1("write", (PyString::new(py, text),)))?;
-        }
-        Ok(())
+        state.write_str(py, text)
     }
 }
 
@@ -1299,19 +1327,7 @@ impl Write for PyWriteSink {
                 let error = PyBlockingIOError::new_err("raw stream write would block");
                 return state.latch(py, Err(error));
             }
-            if !written.is_instance_of::<PyInt>() || written.is_instance_of::<PyBool>() {
-                return Ok(buf.len());
-            }
-            let result = match written.extract::<usize>() {
-                Ok(0) if !buf.is_empty() => {
-                    Err(PyOSError::new_err("binary stream write made no progress"))
-                }
-                Ok(count) if count <= buf.len() => Ok(count),
-                _ => Err(PyValueError::new_err(
-                    "binary stream write returned an invalid byte count",
-                )),
-            };
-            state.latch(py, result)
+            state.latch(py, write_count(&written, buf.len()))
         })
     }
 

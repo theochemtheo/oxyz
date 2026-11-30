@@ -191,10 +191,10 @@ encoding, so open a file with `encoding="utf-8"` to match what a path gets.
 oxyz flushes the stream when it finishes but never closes it, and an exception
 the stream raises reaches you unchanged. After a stream fails, the `Writer`
 does not accept more frames.
-A binary `write` that returns an integer other than `bool` must return the
-number of bytes consumed; oxyz retries short writes. Other return values
-mean the whole chunk was consumed, except that `None` from a non-blocking
-raw stream raises `BlockingIOError`.
+If `write` returns an integer other than `bool`, it must report the number of
+units consumed (characters for text, bytes for binary); oxyz retries short
+writes. Other return values mean the whole chunk was consumed, except that
+`None` from a non-blocking raw stream raises `BlockingIOError`.
 
 Compression needs a binary stream, and `compression="gzip"` is the only codec a
 stream can take. Archives need a file path. `append=True` is rejected, since a

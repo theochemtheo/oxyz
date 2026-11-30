@@ -527,6 +527,23 @@ def test_raw_stream_returning_true_gets_every_byte(tmp_path: Path) -> None:
     assert bytes(stream.data) == written_text(frames, tmp_path).encode()
 
 
+class ShortTextWrites(io.StringIO):
+    def write(self, s: str, /) -> int:
+        return super().write(s[:5])
+
+
+@pytest.mark.parametrize("incremental", [False, True])
+def test_text_stream_short_writes_are_resent(incremental: bool, tmp_path: Path) -> None:
+    frames = multibyte_frames()
+    stream = ShortTextWrites()
+    if incremental:
+        with oxyz.Writer(stream) as writer:
+            writer.write(frames)
+    else:
+        oxyz.write(stream, frames)
+    assert stream.getvalue() == written_text(frames, tmp_path)
+
+
 @pytest.mark.parametrize("stream_type", [ShortWrites, RawShortWrites])
 @pytest.mark.parametrize("compression", ["none", "gzip"])
 @pytest.mark.parametrize("incremental", [False, True])
