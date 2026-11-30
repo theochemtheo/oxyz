@@ -434,6 +434,24 @@ def test_writer_is_not_flushed_again_after_flush_raised() -> None:
     assert stream.flushes == 1
 
 
+def test_writer_close_is_terminal_when_the_final_batch_fails() -> None:
+    frame = Frame(
+        n_atoms=1,
+        columns={"species": ["H"], "pos": np.zeros((1, 3))},
+        metadata={"label": "x" * (64 * 1024)},
+    )
+    stream = RaisesOnWrite()
+    writer = oxyz.Writer(stream, batch=2)
+    writer.write(frame)
+    with pytest.raises(ValueError, match="stream refused") as excinfo:
+        writer.close()
+    assert excinfo.value is stream.error
+    writer.close()
+    with pytest.raises(ValueError, match="closed Writer"):
+        writer.write(frame)
+    assert not stream.closed
+
+
 class ReturnsTrue(io.BytesIO):
     """A binary stream whose `write` returns `True` rather than a byte count."""
 

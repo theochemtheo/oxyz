@@ -1443,7 +1443,12 @@ impl FrameWriter {
     }
 
     fn close(&mut self, py: Python<'_>) -> PyResult<()> {
-        self.flush(py)?;
+        if let Err(error) = self.flush(py) {
+            self.stream = None;
+            let sink = self.sink.take();
+            py.detach(|| drop(sink));
+            return Err(error);
+        }
         let result = if let Some(sink) = self.sink.take() {
             py.detach(|| sink.finish()).map_err(extxyz_error_to_py)
         } else {

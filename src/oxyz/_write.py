@@ -186,10 +186,12 @@ class Writer:
     def close(self) -> None:
         """Finalise the encoder and close the file; a stream is flushed, not closed.
 
-        Idempotent.
+        Further calls do nothing, even if finalisation failed.
         """
-        self._inner.close()
-        self._closed = True
+        try:
+            self._inner.close()
+        finally:
+            self._closed = True
 
     def __enter__(self) -> Self:
         """Return `self`; writing happens via `write`."""
