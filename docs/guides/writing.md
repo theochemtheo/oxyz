@@ -201,7 +201,9 @@ stream can take. Archives need a file path. `append=True` is rejected, since a
 stream is written where it stands.
 
 A parallel one-shot `write` serialises all frames before writing to the
-stream, so an invalid frame leaves the stream untouched.
+stream, so an invalid frame leaves the stream untouched. If serialisation
+fails in a serial one-shot `write`, buffered output is discarded, but bytes
+already written to the stream are not rolled back.
 
 ```python title="Write to StringIO, to gzip in BytesIO, and to an open file"
 import gzip

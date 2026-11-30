@@ -1174,10 +1174,13 @@ fn write_stream(
         .collect::<PyResult<Vec<_>>>()?;
     let state = PyWriteState::new(stream);
     let sink = Box::new(PyWriteSink::new(py, &state, text)?);
-    py.detach(|| {
+    py.detach(move || {
         if threads == Some(1) {
             let mut out = FrameSink::from_writer(sink, compression, level)?;
-            frames.iter().try_for_each(|frame| out.write(frame))?;
+            if let Err(error) = frames.iter().try_for_each(|frame| out.write(frame)) {
+                drop(state);
+                return Err(error);
+            }
             out.finish()
         } else {
             write_frames_parallel_to_writer(sink, &frames, compression, level, threads)

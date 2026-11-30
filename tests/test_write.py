@@ -252,13 +252,14 @@ def test_gzip_to_bytes_io_round_trips(tmp_path: Path) -> None:
     assert gzip.decompress(buf.getvalue()).decode() == written_text(frames, tmp_path)
 
 
-def test_rejected_parallel_write_preserves_gzip_stream() -> None:
-    valid = oxyz.read(WATER, 0)
+@pytest.mark.parametrize("threads", [1, 2])
+def test_rejected_write_preserves_gzip_stream(threads: int) -> None:
     missing_pos = Frame(n_atoms=1, columns={"species": ["H"]}, metadata={})
+    frames = [missing_pos] if threads == 1 else [oxyz.read(WATER, 0), missing_pos]
     buf = io.BytesIO()
     buf.write(b"prefix")
     with pytest.raises(ValueError, match="pos"):
-        oxyz.write(buf, [valid, missing_pos], compression="gzip", threads=2)
+        oxyz.write(buf, frames, compression="gzip", threads=threads)
     assert buf.getvalue() == b"prefix"
 
 
