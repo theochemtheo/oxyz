@@ -14,7 +14,7 @@ from oxyz._convert import FieldError
 from oxyz._frames import ColumnValues, Compression, Frame, MetadataValue
 
 if TYPE_CHECKING:
-    from typing import TextIO
+    from types import TracebackType
 
     from _typeshed import SupportsWrite
     from ase import Atoms
@@ -27,7 +27,7 @@ __all__ = ["Writable", "Writer", "write"]
 
 
 def write(
-    path: str | os.PathLike[str] | io.TextIOBase | TextIO | SupportsWrite[bytes],
+    path: str | os.PathLike[str] | SupportsWrite[str] | SupportsWrite[bytes],
     obj: Writable | Iterable[Writable],
     *,
     append: bool = False,
@@ -48,11 +48,12 @@ def write(
         Output location. The codec follows the extension (`.xyz`, `.extxyz`,
         `.gz`, `.zip`, `.tar`, `.tar.gz`) unless `compression` overrides it.
         `"-"` writes to stdout. An object with a `write` method is a stream,
-        written from its current position: a text stream (`io.TextIOBase`,
-        such as `io.StringIO` or `sys.stdout`) is sent `str`, any other is
-        sent `bytes`. A stream is written plain unless `compression="gzip"`,
-        which needs a binary stream; archives need a path. The stream is
-        flushed but never closed.
+        written from its current position. It is sent `str` if it is an
+        `io.TextIOBase` (such as `io.StringIO` or `sys.stdout`), or if it is
+        not a binary `io` stream and has a text `mode` or, lacking a `mode`,
+        an `encoding`; any other stream is sent `bytes`. A stream is written
+        plain unless `compression="gzip"`, which needs a binary stream;
+        archives need a path. The stream is flushed but never closed.
     obj : Writable or iterable of Writable
         A single `Frame`/`ase.Atoms`, or an iterable mixing them.
     append : bool, optional
@@ -118,7 +119,7 @@ class Writer:
 
     def __init__(
         self,
-        path: str | os.PathLike[str] | io.TextIOBase | TextIO | SupportsWrite[bytes],
+        path: str | os.PathLike[str] | SupportsWrite[str] | SupportsWrite[bytes],
         *,
         append: bool = False,
         compression: Compression = "infer",
@@ -151,10 +152,9 @@ class Writer:
             self._inner = _rust.FrameWriter.to_stream(
                 path, text, compression, level, batch
             )
-            self._path = repr(path)
         else:
             self._inner = _rust.FrameWriter(target, compression, level, append, batch)
-            self._path = repr(target)
+        self._target_repr = repr(path if target is None else target)
         options = {
             "append": (append, False),
             "compression": (compression, "infer"),
@@ -173,7 +173,7 @@ class Writer:
         """Name the file, its non-default options, and progress so far."""
         closed = ", closed=True" if self._closed else ""
         return (
-            f"Writer({self._path}{self._options}, "
+            f"Writer({self._target_repr}{self._options}, "
             f"frames_written={self._frames_written}{closed})"
         )
 
@@ -197,9 +197,21 @@ class Writer:
         """Return `self`; writing happens via `write`."""
         return self
 
-    def __exit__(self, *exc: object) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         """Finalise the output, via `close`."""
-        self.close()
+        try:
+            self.close()
+        except BaseException as error:
+            # The stream's exception is already propagating; re-raising it
+            # would replace the traceback that names the failing `write`.
+            if error is not exc:
+                raise
+            error.__traceback__ = tb
 
 
 def _as_path(path: object) -> str | None:
@@ -226,10 +238,22 @@ def _check_stream_options(
         raise ValueError(
             "append applies to paths; a stream is written at its current position"
         )
-    text = isinstance(stream, io.TextIOBase)
+    text = _is_text_stream(stream)
     if text and compression == "gzip":
         raise ValueError("compressed output needs a binary stream, not a text stream")
     return text
+
+
+def _is_text_stream(stream: object) -> bool:
+    """Whether `stream` takes `str`: a text stream, or an unknown one hinting text."""
+    if isinstance(stream, io.TextIOBase):
+        return True
+    if isinstance(stream, (io.BufferedIOBase, io.RawIOBase)):
+        return False
+    mode = getattr(stream, "mode", None)
+    if isinstance(mode, str):
+        return "b" not in mode
+    return getattr(stream, "encoding", None) is not None
 
 
 def _items(obj: Writable | Iterable[Writable]) -> list[Writable]:

@@ -448,8 +448,9 @@ impl FrameSink {
         Ok(FrameSink { inner })
     }
 
-    /// Wrap an arbitrary writer. `Infer` and `None` write plain; archives need
-    /// a path, and zstd output is unsupported.
+    /// Wrap an arbitrary writer. `Infer` and `None` write plain and `Gzip`
+    /// compresses at `level` (`0..=9`); archives need a path, and zstd output
+    /// is unsupported.
     pub fn from_writer(
         raw: Box<dyn Write + Send + Sync>,
         compression: Compression,

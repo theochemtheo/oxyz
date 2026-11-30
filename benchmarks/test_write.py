@@ -77,9 +77,17 @@ def oxyz_write_fileobj(threads: int):
 
 
 def oxyz_write_bytesio(threads: int):
-    @row("extxyz", "serial" if threads == 1 else "parallel", threads=threads)
+    @row("memory", "serial" if threads == 1 else "parallel", threads=threads)
     def write(frames: list[Frame], out: Path) -> None:
         oxyz.write(io.BytesIO(), frames, threads=threads)
+
+    return write
+
+
+def oxyz_write_stringio(threads: int):
+    @row("memory", "serial" if threads == 1 else "parallel", threads=threads)
+    def write(frames: list[Frame], out: Path) -> None:
+        oxyz.write(io.StringIO(), frames, threads=threads)
 
     return write
 
@@ -88,8 +96,19 @@ PLAIN = [
     pytest.param(oxyz_write_with(t, "extxyz"), id=f"oxyz-{t}t") for t in THREAD_SWEEP
 ]
 STREAM = [
-    pytest.param(oxyz_write_fileobj(t), id=f"oxyz-fileobj-{t}t") for t in THREAD_SWEEP
-] + [pytest.param(oxyz_write_bytesio(t), id=f"oxyz-bytesio-{t}t") for t in THREAD_SWEEP]
+    *(
+        pytest.param(oxyz_write_fileobj(t), id=f"oxyz-fileobj-{t}t")
+        for t in THREAD_SWEEP
+    ),
+    *(
+        pytest.param(oxyz_write_bytesio(t), id=f"oxyz-bytesio-{t}t")
+        for t in THREAD_SWEEP
+    ),
+    *(
+        pytest.param(oxyz_write_stringio(t), id=f"oxyz-stringio-{t}t")
+        for t in THREAD_SWEEP
+    ),
+]
 GZIP = [
     pytest.param(oxyz_write_with(t, "extxyz.gz"), id=f"oxyz-gz-{t}t")
     for t in THREAD_SWEEP

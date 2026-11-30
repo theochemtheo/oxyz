@@ -9,6 +9,8 @@ import gzip
 import importlib.util
 import io
 import sys
+import tempfile
+import traceback
 import weakref
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -344,6 +346,56 @@ def test_stream_exception_propagates_unchanged() -> None:
     assert excinfo.value is stream.error
 
 
+def test_stream_exception_propagates_on_the_serial_path() -> None:
+    stream = RaisesOnWrite()
+    with pytest.raises(ValueError, match="stream refused") as excinfo:
+        oxyz.write(stream, oxyz.read(WATER), threads=1)
+    assert excinfo.value is stream.error
+
+
+@pytest.mark.parametrize("threads", [1, 2, None])
+def test_binary_stream_output_is_identical_across_threads(
+    threads: int | None, tmp_path: Path
+) -> None:
+    frames = oxyz.read(WATER)
+    buf = io.BytesIO()
+    oxyz.write(buf, frames, threads=threads)
+    assert buf.getvalue() == written_text(frames, tmp_path).encode()
+
+
+@pytest.mark.parametrize("threads", [1, None])
+def test_gzip_stream_bytes_match_gzip_path_bytes(
+    threads: int | None, tmp_path: Path
+) -> None:
+    frames = oxyz.read(WATER)
+    out = tmp_path / "out.extxyz.gz"
+    oxyz.write(out, frames, compression="gzip", threads=threads)
+    buf = io.BytesIO()
+    oxyz.write(buf, frames, compression="gzip", threads=threads)
+    assert buf.getvalue() == out.read_bytes()
+
+
+class OverclaimingBytes(io.BytesIO):
+    def write(self, b: Buffer, /) -> int:
+        return super().write(b) + 1
+
+
+class OverclaimingRaw(io.RawIOBase):
+    def writable(self) -> bool:
+        return True
+
+    def write(self, b: Buffer, /) -> int:
+        return memoryview(b).nbytes + 1
+
+
+@pytest.mark.parametrize("stream_type", [OverclaimingBytes, OverclaimingRaw])
+def test_stream_overclaiming_count_raises(
+    stream_type: type[OverclaimingBytes | OverclaimingRaw],
+) -> None:
+    with pytest.raises(ValueError, match="invalid count"):
+        oxyz.write(stream_type(), oxyz.read(WATER))
+
+
 @pytest.mark.parametrize("batch", [None, 2])
 def test_writer_context_keeps_the_stream_exception(batch: int | None) -> None:
     frames = oxyz.read(WATER) * 200
@@ -354,6 +406,40 @@ def test_writer_context_keeps_the_stream_exception(batch: int | None) -> None:
     ):
         writer.write(frames)
     assert excinfo.value is stream.error
+
+
+def write_then_close_in_finally(writer: oxyz.Writer, frames: list[Frame]) -> None:
+    try:
+        writer.write(frames)
+    finally:
+        writer.close()
+
+
+def test_close_in_finally_keeps_the_failing_write_in_the_traceback() -> None:
+    writer = oxyz.Writer(RaisesOnWrite())
+    with pytest.raises(ValueError, match="stream refused") as excinfo:
+        write_then_close_in_finally(writer, oxyz.read(WATER) * 200)
+    names = [f.name for f in traceback.extract_tb(excinfo.value.__traceback__)]
+    assert names[-2:] == ["write", "write"]
+    assert "close" in names
+
+
+@pytest.mark.parametrize("batch", [None, 2])
+def test_writer_context_traceback_points_at_the_failing_write(
+    batch: int | None,
+) -> None:
+    stream = RaisesOnWrite()
+    with (
+        pytest.raises(ValueError, match="stream refused") as excinfo,
+        oxyz.Writer(stream, batch=batch) as writer,
+    ):
+        writer.write(oxyz.read(WATER) * 200)
+    names = [f.name for f in traceback.extract_tb(excinfo.value.__traceback__)]
+    assert names == [
+        "test_writer_context_traceback_points_at_the_failing_write",
+        "write",
+        "write",
+    ]
 
 
 def test_gzip_finish_keeps_the_stream_exception() -> None:
@@ -375,6 +461,23 @@ def test_writer_write_after_a_caught_error_raises_it_again(batch: int | None) ->
     with pytest.raises(ValueError, match="stream refused") as excinfo:
         writer.write(frames[0])
     assert excinfo.value is stream.error
+
+
+@pytest.mark.parametrize("batch", [None, 2])
+def test_reraised_stream_exception_keeps_its_traceback(batch: int | None) -> None:
+    stream = RaisesOnWrite()
+    writer = oxyz.Writer(stream, batch=batch)
+    with pytest.raises(ValueError, match="stream refused"):
+        writer.write(oxyz.read(WATER) * 200)
+    for _ in range(2):
+        with pytest.raises(ValueError, match="stream refused") as excinfo:
+            writer.write(oxyz.read(WATER, 0))
+    own = [
+        frame.name
+        for frame in traceback.extract_tb(excinfo.value.__traceback__)
+        if frame.filename == __file__
+    ]
+    assert own == ["test_reraised_stream_exception_keeps_its_traceback", "write"]
 
 
 def test_writer_and_stream_are_collected_after_failed_write() -> None:
@@ -574,6 +677,16 @@ def multibyte_frames() -> list[Frame]:
     return [frame] * 3
 
 
+@pytest.mark.parametrize("threads", [1, 2, None])
+def test_text_stream_multibyte_matches_path_across_threads(
+    threads: int | None, tmp_path: Path
+) -> None:
+    frames = multibyte_frames()
+    buf = io.StringIO()
+    oxyz.write(buf, frames, threads=threads)
+    assert buf.getvalue() == written_text(frames, tmp_path)
+
+
 def test_binary_stream_returning_true_gets_every_byte(tmp_path: Path) -> None:
     frames = multibyte_frames()
     stream = ReturnsTrue()
@@ -687,6 +800,111 @@ def test_writer_close_flushes_the_stream() -> None:
     assert stream.flushes == 0
     writer.close()
     assert stream.flushes == 1
+
+
+def test_spooled_text_file_gets_str(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    with tempfile.SpooledTemporaryFile(mode="w+", encoding="utf-8") as stream:
+        oxyz.write(stream, frames)
+        stream.seek(0)
+        assert stream.read() == written_text(frames, tmp_path)
+
+
+def test_named_text_temp_file_gets_str(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    with tempfile.NamedTemporaryFile("w+", encoding="utf-8") as stream:
+        oxyz.write(stream, frames)
+        stream.seek(0)
+        assert stream.read() == written_text(frames, tmp_path)
+
+
+class TextSink:
+    """A duck-typed stream that accepts only `str`."""
+
+    def __init__(self) -> None:
+        self.chunks: list[str] = []
+
+    def write(self, s: str) -> int:
+        assert isinstance(s, str)
+        self.chunks.append(s)
+        return len(s)
+
+
+class TextSinkWithEncoding(TextSink):
+    encoding = "utf-8"
+
+
+class TextSinkWithMode(TextSink):
+    mode = "w"
+
+
+@pytest.mark.parametrize("sink_type", [TextSinkWithEncoding, TextSinkWithMode])
+def test_duck_typed_stream_with_text_hint_gets_str(
+    sink_type: type[TextSink], tmp_path: Path
+) -> None:
+    frames = oxyz.read(WATER)
+    sink = sink_type()
+    oxyz.write(sink, frames)
+    assert "".join(sink.chunks) == written_text(frames, tmp_path)
+
+
+class UntypedSink:
+    def __init__(self) -> None:
+        self.chunks: list[object] = []
+
+    def write(self, b: object) -> None:
+        self.chunks.append(b)
+
+
+def test_duck_typed_stream_without_hints_gets_bytes(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    sink = UntypedSink()
+    oxyz.write(sink, frames)
+    assert all(type(chunk) is bytes for chunk in sink.chunks)
+    assert b"".join(cast("list[bytes]", sink.chunks)) == (
+        written_text(frames, tmp_path).encode()
+    )
+
+
+class BinaryModeSinkWithNoneEncoding(UntypedSink):
+    encoding = None
+    mode = "wb"
+
+
+def test_binary_mode_wins_over_encoding_attr(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    sink = BinaryModeSinkWithNoneEncoding()
+    oxyz.write(sink, frames)
+    assert all(type(chunk) is bytes for chunk in sink.chunks)
+    assert b"".join(cast("list[bytes]", sink.chunks)) == (
+        written_text(frames, tmp_path).encode()
+    )
+
+
+class UntypedSinkWithNoneEncoding(UntypedSink):
+    encoding = None
+
+
+def test_none_encoding_without_mode_gets_bytes() -> None:
+    sink = UntypedSinkWithNoneEncoding()
+    oxyz.write(sink, oxyz.read(WATER))
+    assert all(type(chunk) is bytes for chunk in sink.chunks)
+
+
+class BytesIOWithEncoding(io.BytesIO):
+    encoding = "utf-8"
+
+
+def test_binary_file_with_encoding_attr_gets_bytes(tmp_path: Path) -> None:
+    frames = oxyz.read(WATER)
+    stream = BytesIOWithEncoding()
+    oxyz.write(stream, frames)
+    assert stream.getvalue() == written_text(frames, tmp_path).encode()
+
+
+def test_gzip_to_duck_typed_text_stream_is_rejected() -> None:
+    with pytest.raises(ValueError, match="binary stream"):
+        oxyz.write(TextSinkWithEncoding(), oxyz.read(WATER), compression="gzip")
 
 
 def test_append_with_stream_is_rejected() -> None:

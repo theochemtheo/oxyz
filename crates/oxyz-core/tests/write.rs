@@ -459,6 +459,36 @@ fn rejected_parallel_gzip_write_leaves_sink_untouched() {
     assert!(shared.0.lock().unwrap().is_empty());
 }
 
+#[derive(Clone, Default)]
+struct WriteSizes(Arc<Mutex<Vec<usize>>>);
+
+impl Write for WriteSizes {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().push(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn from_writer_plain_writes_in_large_blocks() {
+    let sizes = WriteSizes::default();
+    let mut sink =
+        FrameSink::from_writer(Box::new(sizes.clone()), Compression::None, None).unwrap();
+    for frame in &many_frames(20_000) {
+        sink.write(frame).unwrap();
+    }
+    sink.finish().unwrap();
+    let sizes = sizes.0.lock().unwrap();
+    assert!(sizes.iter().sum::<usize>() > 1 << 20);
+    let (_, full) = sizes.split_last().unwrap();
+    assert!(!full.is_empty());
+    assert!(full.iter().all(|&size| size >= 32 * 1024), "{sizes:?}");
+}
+
 #[test]
 fn from_writer_none_is_plain() {
     assert_eq!(
