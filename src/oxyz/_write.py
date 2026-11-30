@@ -131,8 +131,8 @@ class Writer:
             `compression` overrides it. A stream is written from its current
             position and flushed on `close`, never closed; see `write`.
         append : bool, optional
-            Add to an existing plain or gzip file. Rejected for archives and
-            stdout.
+            Add to an existing plain or gzip file. Rejected for archives,
+            stdout and streams.
         compression : Compression, optional
             Codec, overriding the one inferred from `path`.
         level : int, optional

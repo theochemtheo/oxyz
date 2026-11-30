@@ -186,9 +186,10 @@ for codec in ("zip", "tar", "tar.gz"):
 `oxyz.write` and `oxyz.Writer` accept any object with a `write` method, in place
 of a path. Output starts at the stream's current position. A text stream
 (`io.TextIOBase`, such as `io.StringIO` or a file opened with `"w"`) receives
-`str`; any other stream receives `bytes`. oxyz flushes the stream when it
-finishes but never closes it, and an exception the stream raises reaches you
-unchanged.
+`str`; any other stream receives `bytes`. A text stream encodes with its own
+encoding, so open a file with `encoding="utf-8"` to match what a path gets.
+oxyz flushes the stream when it finishes but never closes it, and an exception
+the stream raises reaches you unchanged.
 
 Compression needs a binary stream, and `compression="gzip"` is the only codec a
 stream can take. Archives need a file path. `append=True` is rejected, since a
@@ -208,10 +209,10 @@ with oxyz.Writer(compressed, compression="gzip") as writer:
         writer.write(frame)
 assert gzip.decompress(compressed.getvalue()).decode() == text.getvalue()
 
-with Path("open.extxyz").open("w") as handle:
+with Path("open.extxyz").open("w", encoding="utf-8") as handle:
     handle.write("# header\n")
     oxyz.write(handle, frames)
-assert Path("open.extxyz").read_text().startswith("# header\n")
+assert Path("open.extxyz").read_text(encoding="utf-8").startswith("# header\n")
 
 try:
     oxyz.write(io.StringIO(), frames, compression="gzip")
