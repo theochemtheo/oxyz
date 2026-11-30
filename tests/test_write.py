@@ -354,14 +354,15 @@ def test_gzip_finish_keeps_the_stream_exception() -> None:
     assert excinfo.value is stream.error
 
 
-def test_writer_write_after_a_caught_error_raises_it_again() -> None:
+@pytest.mark.parametrize("batch", [None, 2])
+def test_writer_write_after_a_caught_error_raises_it_again(batch: int | None) -> None:
     frames = oxyz.read(WATER) * 200
     stream = RaisesOnWrite()
-    writer = oxyz.Writer(stream)
+    writer = oxyz.Writer(stream, batch=batch)
     with pytest.raises(ValueError, match="stream refused"):
         writer.write(frames)
     with pytest.raises(ValueError, match="stream refused") as excinfo:
-        writer.write(frames)
+        writer.write(frames[0])
     assert excinfo.value is stream.error
 
 

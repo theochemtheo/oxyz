@@ -1206,11 +1206,9 @@ impl PyWriteState {
         })
     }
 
-    fn check_not_failed(&self, py: Python<'_>) -> std::io::Result<()> {
+    fn check_not_failed(&self, py: Python<'_>) -> PyResult<()> {
         match self.failed.get() {
-            Some(error) => Err(std::io::Error::other(PyErr::from_value(
-                error.bind(py).clone().into_any(),
-            ))),
+            Some(error) => Err(PyErr::from_value(error.bind(py).clone().into_any())),
             None => Ok(()),
         }
     }
@@ -1289,7 +1287,7 @@ impl Write for PyWriteSink {
         let buf = &buf[..buf.len().min(PY_WRITE_BLOCK)];
         let state = self.state.upgrade().ok_or(std::io::ErrorKind::BrokenPipe)?;
         Python::attach(|py| {
-            state.check_not_failed(py)?;
+            state.check_not_failed(py).map_err(std::io::Error::other)?;
             if self.text {
                 self.write_text(py, &state, buf)?;
                 return Ok(buf.len());
@@ -1320,7 +1318,7 @@ impl Write for PyWriteSink {
     fn flush(&mut self) -> std::io::Result<()> {
         let state = self.state.upgrade().ok_or(std::io::ErrorKind::BrokenPipe)?;
         Python::attach(|py| {
-            state.check_not_failed(py)?;
+            state.check_not_failed(py).map_err(std::io::Error::other)?;
             if self.pending_len != 0 {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
@@ -1410,12 +1408,14 @@ impl FrameWriter {
     }
 
     fn write(&mut self, py: Python<'_>, frame: Bound<'_, PyDict>) -> PyResult<()> {
+        if let Some(state) = &self.stream {
+            state.check_not_failed(py)?;
+        }
+        let batch = self.batch;
+        let sink = self.sink_mut()?;
         let frame = pydict_to_frame(&frame)?;
-        match self.batch {
-            None => {
-                let sink = self.sink_mut()?;
-                py.detach(|| sink.write(&frame)).map_err(extxyz_error_to_py)
-            }
+        match batch {
+            None => py.detach(|| sink.write(&frame)).map_err(extxyz_error_to_py),
             Some(batch) => {
                 self.buffer.push(frame);
                 if self.buffer.len() >= batch {
