@@ -283,18 +283,36 @@ def test_write_to_replaced_sys_stdout(
     assert capsys.readouterr().out == expected
 
 
-def test_text_stream_keeps_multibyte_characters(tmp_path: Path) -> None:
+class BoundedTextStream(io.StringIO):
+    def write(self, s: str, /) -> int:
+        assert len(s.encode()) <= 64 * 1024
+        return super().write(s)
+
+
+class BoundedBinaryStream(io.BytesIO):
+    def write(self, b: Buffer, /) -> int:
+        assert memoryview(b).nbytes <= 64 * 1024
+        return super().write(b)
+
+
+@pytest.mark.parametrize("stream_type", [BoundedTextStream, BoundedBinaryStream])
+@pytest.mark.parametrize("prefix", ["", "x"])
+def test_large_stream_writes_are_bounded(
+    stream_type: type[BoundedTextStream | BoundedBinaryStream],
+    prefix: str,
+    tmp_path: Path,
+) -> None:
     frame = Frame(
         n_atoms=1,
         columns={"species": np.array(["H"]), "pos": np.zeros((1, 3))},
-        metadata={"label": "é…"},
+        metadata={"label": prefix + "😀" * 40_000},
     )
-    frames = [frame] * 5000
-    expected = written_text(frames, tmp_path)
-    assert len(expected.encode()) > 200 * 1024
-    buf = io.StringIO()
-    oxyz.write(buf, frames)
-    assert buf.getvalue() == expected
+    expected = written_text([frame], tmp_path)
+    stream = stream_type()
+    oxyz.write(stream, frame, threads=2)
+    assert stream.getvalue() == (
+        expected if isinstance(stream, io.TextIOBase) else expected.encode()
+    )
 
 
 class RaisesOnWrite(io.BytesIO):

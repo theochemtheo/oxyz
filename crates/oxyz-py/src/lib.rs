@@ -1216,6 +1216,8 @@ impl PyWriteState {
     }
 }
 
+const PY_WRITE_BLOCK: usize = 64 * 1024;
+
 /// A Python stream as a byte sink. Only a raw stream's byte count is trusted.
 struct PyWriteSink {
     // The owner can release the Python references without running callbacks
@@ -1223,7 +1225,8 @@ struct PyWriteSink {
     state: Weak<PyWriteState>,
     text: bool,
     raw: bool,
-    pending: Vec<u8>,
+    pending: [u8; 4],
+    pending_len: usize,
 }
 
 impl PyWriteSink {
@@ -1234,49 +1237,78 @@ impl PyWriteSink {
             state: Arc::downgrade(state),
             text,
             raw,
-            pending: Vec::new(),
+            pending: [0; 4],
+            pending_len: 0,
         })
+    }
+
+    fn write_text(
+        &mut self,
+        py: Python<'_>,
+        state: &PyWriteState,
+        mut buf: &[u8],
+    ) -> std::io::Result<()> {
+        let stream = state.stream.bind(py);
+        if self.pending_len > 0 {
+            let width = self.pending[0].leading_ones() as usize;
+            let take = (width - self.pending_len).min(buf.len());
+            let end = self.pending_len + take;
+            self.pending[self.pending_len..end].copy_from_slice(&buf[..take]);
+            self.pending_len = end;
+            if end < width {
+                return Ok(());
+            }
+            let text = std::str::from_utf8(&self.pending[..width])
+                .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+            state.latch(py, stream.call_method1("write", (PyString::new(py, text),)))?;
+            self.pending_len = 0;
+            buf = &buf[take..];
+        }
+        let text = match std::str::from_utf8(buf) {
+            Ok(text) => text,
+            Err(error) if error.error_len().is_none() => {
+                let (valid, suffix) = buf.split_at(error.valid_up_to());
+                self.pending[..suffix.len()].copy_from_slice(suffix);
+                self.pending_len = suffix.len();
+                // SAFETY: `valid_up_to` identifies the prefix already checked above.
+                unsafe { std::str::from_utf8_unchecked(valid) }
+            }
+            Err(error) => {
+                return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, error));
+            }
+        };
+        if !text.is_empty() {
+            state.latch(py, stream.call_method1("write", (PyString::new(py, text),)))?;
+        }
+        Ok(())
     }
 }
 
 impl Write for PyWriteSink {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let buf = &buf[..buf.len().min(PY_WRITE_BLOCK)];
         let state = self.state.upgrade().ok_or(std::io::ErrorKind::BrokenPipe)?;
         Python::attach(|py| {
             state.check_not_failed(py)?;
+            if self.text {
+                self.write_text(py, &state, buf)?;
+                return Ok(buf.len());
+            }
             let stream = state.stream.bind(py);
-            if !self.text {
-                let result = stream.call_method1("write", (PyBytes::new(py, buf),));
-                let written = state.latch(py, result)?;
-                if !self.raw || written.is_instance_of::<PyBool>() {
-                    return Ok(buf.len());
-                }
-                if written.is_none() {
-                    let error = PyBlockingIOError::new_err("raw stream write would block");
-                    return state.latch(py, Err(error));
-                }
-                // `write_all` resends whatever a raw stream left unwritten.
-                return Ok(match written.extract::<usize>() {
-                    Ok(count) if count <= buf.len() => count,
-                    _ => buf.len(),
-                });
+            let result = stream.call_method1("write", (PyBytes::new(py, buf),));
+            let written = state.latch(py, result)?;
+            if !self.raw || written.is_instance_of::<PyBool>() {
+                return Ok(buf.len());
             }
-            self.pending.extend_from_slice(buf);
-            let valid = match std::str::from_utf8(&self.pending) {
-                Ok(_) => self.pending.len(),
-                Err(error) if error.error_len().is_none() => error.valid_up_to(),
-                Err(error) => {
-                    return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, error));
-                }
-            };
-            if valid > 0 {
-                let text = std::str::from_utf8(&self.pending[..valid])
-                    .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-                let result = stream.call_method1("write", (PyString::new(py, text),));
-                state.latch(py, result)?;
-                self.pending.drain(..valid);
+            if written.is_none() {
+                let error = PyBlockingIOError::new_err("raw stream write would block");
+                return state.latch(py, Err(error));
             }
-            Ok(buf.len())
+            // `write_all` resends whatever a raw stream left unwritten.
+            Ok(match written.extract::<usize>() {
+                Ok(count) if count <= buf.len() => count,
+                _ => buf.len(),
+            })
         })
     }
 
@@ -1284,7 +1316,7 @@ impl Write for PyWriteSink {
         let state = self.state.upgrade().ok_or(std::io::ErrorKind::BrokenPipe)?;
         Python::attach(|py| {
             state.check_not_failed(py)?;
-            if !self.pending.is_empty() {
+            if self.pending_len != 0 {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "output ended inside a UTF-8 sequence",
