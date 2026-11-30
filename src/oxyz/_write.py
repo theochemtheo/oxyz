@@ -14,6 +14,8 @@ from oxyz._convert import FieldError
 from oxyz._frames import ColumnValues, Compression, Frame, MetadataValue
 
 if TYPE_CHECKING:
+    from typing import TextIO
+
     from _typeshed import SupportsWrite
     from ase import Atoms
 
@@ -25,7 +27,7 @@ __all__ = ["Writable", "Writer", "write"]
 
 
 def write(
-    path: str | os.PathLike[str] | SupportsWrite[str] | SupportsWrite[bytes],
+    path: str | os.PathLike[str] | io.TextIOBase | TextIO | SupportsWrite[bytes],
     obj: Writable | Iterable[Writable],
     *,
     append: bool = False,
@@ -116,7 +118,7 @@ class Writer:
 
     def __init__(
         self,
-        path: str | os.PathLike[str] | SupportsWrite[str] | SupportsWrite[bytes],
+        path: str | os.PathLike[str] | io.TextIOBase | TextIO | SupportsWrite[bytes],
         *,
         append: bool = False,
         compression: Compression = "infer",
