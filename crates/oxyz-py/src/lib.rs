@@ -1,11 +1,15 @@
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, Weak};
 
 use ndarray::Array2;
 use numpy::{Element, IntoPyArray, PyArray1, PyArrayDyn, PyArrayMethods};
 use pyo3::{
-    create_exception,
-    exceptions::{PyBlockingIOError, PyIndexError, PyOSError, PyTypeError, PyValueError},
+    PyTraverseError, create_exception,
+    exceptions::{
+        PyBaseException, PyBlockingIOError, PyIndexError, PyOSError, PyTypeError, PyValueError,
+    },
+    gc::PyVisit,
     prelude::*,
     types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple},
 };
@@ -1168,7 +1172,8 @@ fn write_stream(
         .iter()
         .map(pydict_to_frame)
         .collect::<PyResult<Vec<_>>>()?;
-    let sink = PyWriteSink::new(py, stream, text)?;
+    let state = PyWriteState::new(stream);
+    let sink = PyWriteSink::new(py, &state, text)?;
     let mut out =
         FrameSink::from_writer(Box::new(sink), compression, level).map_err(extxyz_error_to_py)?;
     py.detach(|| {
@@ -1181,61 +1186,74 @@ fn write_stream(
     .map_err(extxyz_error_to_py)
 }
 
-/// A Python stream as a byte sink. A text sink decodes to `str`, carrying an
-/// incomplete trailing UTF-8 sequence over to the next write. Only a raw
-/// stream's byte count is trusted; other streams are taken to write the whole
-/// buffer. A `PyErr` the stream raises travels as the inner error of the
-/// `io::Error`; after one, the sink raises it again without calling the stream.
-struct PyWriteSink {
+struct PyWriteState {
     stream: Py<PyAny>,
-    text: bool,
-    raw: bool,
-    pending: Vec<u8>,
-    failed: Option<PyErr>,
+    failed: OnceLock<Py<PyBaseException>>,
 }
 
-impl PyWriteSink {
-    fn new(py: Python<'_>, stream: Py<PyAny>, text: bool) -> PyResult<Self> {
-        let raw_base = py.import("io")?.getattr("RawIOBase")?;
-        let raw = stream.bind(py).is_instance(&raw_base)?;
-        Ok(PyWriteSink {
+impl PyWriteState {
+    fn new(stream: Py<PyAny>) -> Arc<Self> {
+        Arc::new(Self {
             stream,
-            text,
-            raw,
-            pending: Vec::new(),
-            failed: None,
+            failed: OnceLock::new(),
         })
     }
 
-    fn latch<T>(&mut self, py: Python<'_>, result: PyResult<T>) -> std::io::Result<T> {
+    fn latch<T>(&self, py: Python<'_>, result: PyResult<T>) -> std::io::Result<T> {
         result.map_err(|error| {
-            self.failed = Some(error.clone_ref(py));
+            let _ = self.failed.set(error.clone_ref(py).into_value(py));
             std::io::Error::other(error)
         })
     }
 
     fn check_not_failed(&self, py: Python<'_>) -> std::io::Result<()> {
-        match &self.failed {
-            Some(error) => Err(std::io::Error::other(error.clone_ref(py))),
+        match self.failed.get() {
+            Some(error) => Err(std::io::Error::other(PyErr::from_value(
+                error.bind(py).clone().into_any(),
+            ))),
             None => Ok(()),
         }
     }
 }
 
+/// A Python stream as a byte sink. Only a raw stream's byte count is trusted.
+struct PyWriteSink {
+    // The owner can release the Python references without running callbacks
+    // from an encoder's destructor, including during GC.
+    state: Weak<PyWriteState>,
+    text: bool,
+    raw: bool,
+    pending: Vec<u8>,
+}
+
+impl PyWriteSink {
+    fn new(py: Python<'_>, state: &Arc<PyWriteState>, text: bool) -> PyResult<Self> {
+        let raw_base = py.import("io")?.getattr("RawIOBase")?;
+        let raw = state.stream.bind(py).is_instance(&raw_base)?;
+        Ok(Self {
+            state: Arc::downgrade(state),
+            text,
+            raw,
+            pending: Vec::new(),
+        })
+    }
+}
+
 impl Write for PyWriteSink {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let state = self.state.upgrade().ok_or(std::io::ErrorKind::BrokenPipe)?;
         Python::attach(|py| {
-            self.check_not_failed(py)?;
-            let stream = self.stream.clone_ref(py).into_bound(py);
+            state.check_not_failed(py)?;
+            let stream = state.stream.bind(py);
             if !self.text {
                 let result = stream.call_method1("write", (PyBytes::new(py, buf),));
-                let written = self.latch(py, result)?;
+                let written = state.latch(py, result)?;
                 if !self.raw || written.is_instance_of::<PyBool>() {
                     return Ok(buf.len());
                 }
                 if written.is_none() {
                     let error = PyBlockingIOError::new_err("raw stream write would block");
-                    return self.latch(py, Err(error));
+                    return state.latch(py, Err(error));
                 }
                 // `write_all` resends whatever a raw stream left unwritten.
                 return Ok(match written.extract::<usize>() {
@@ -1255,7 +1273,7 @@ impl Write for PyWriteSink {
                 let text = std::str::from_utf8(&self.pending[..valid])
                     .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
                 let result = stream.call_method1("write", (PyString::new(py, text),));
-                self.latch(py, result)?;
+                state.latch(py, result)?;
                 self.pending.drain(..valid);
             }
             Ok(buf.len())
@@ -1263,15 +1281,16 @@ impl Write for PyWriteSink {
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
+        let state = self.state.upgrade().ok_or(std::io::ErrorKind::BrokenPipe)?;
         Python::attach(|py| {
-            self.check_not_failed(py)?;
+            state.check_not_failed(py)?;
             if !self.pending.is_empty() {
                 return Err(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "output ended inside a UTF-8 sequence",
                 ));
             }
-            let stream = self.stream.clone_ref(py).into_bound(py);
+            let stream = state.stream.bind(py);
             let result = stream.hasattr("flush").and_then(|has| {
                 if has {
                     stream.call_method0("flush").map(drop)
@@ -1279,7 +1298,7 @@ impl Write for PyWriteSink {
                     Ok(())
                 }
             });
-            self.latch(py, result)
+            state.latch(py, result)
         })
     }
 }
@@ -1289,6 +1308,8 @@ impl Write for PyWriteSink {
 /// full batch in parallel. The bytes are identical either way.
 #[pyclass]
 struct FrameWriter {
+    // Own the Python references and release them before dropping the sink.
+    stream: Option<Arc<PyWriteState>>,
     // `None` once closed, so a write after close is caught.
     sink: Option<FrameSink>,
     batch: Option<usize>,
@@ -1313,6 +1334,7 @@ impl FrameWriter {
         let sink =
             FrameSink::create(&path, compression, level, append).map_err(extxyz_error_to_py)?;
         Ok(FrameWriter {
+            stream: None,
             sink: Some(sink),
             batch,
             buffer: Vec::new(),
@@ -1335,13 +1357,15 @@ impl FrameWriter {
             return Err(PyValueError::new_err("Writer batch must be at least 1"));
         }
         let compression = parse_compression(compression)?;
+        let state = PyWriteState::new(stream);
         let sink = FrameSink::from_writer(
-            Box::new(PyWriteSink::new(py, stream, text)?),
+            Box::new(PyWriteSink::new(py, &state, text)?),
             compression,
             level,
         )
         .map_err(extxyz_error_to_py)?;
         Ok(FrameWriter {
+            stream: Some(state),
             sink: Some(sink),
             batch,
             buffer: Vec::new(),
@@ -1367,10 +1391,28 @@ impl FrameWriter {
 
     fn close(&mut self, py: Python<'_>) -> PyResult<()> {
         self.flush(py)?;
-        if let Some(sink) = self.sink.take() {
-            py.detach(|| sink.finish()).map_err(extxyz_error_to_py)?;
+        let result = if let Some(sink) = self.sink.take() {
+            py.detach(|| sink.finish()).map_err(extxyz_error_to_py)
+        } else {
+            Ok(())
+        };
+        self.stream = None;
+        result
+    }
+
+    fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
+        if let Some(state) = &self.stream {
+            visit.call(&state.stream)?;
+            if let Some(error) = state.failed.get() {
+                visit.call(error)?;
+            }
         }
         Ok(())
+    }
+
+    fn __clear__(&mut self) {
+        self.stream = None;
+        self.sink = None;
     }
 }
 

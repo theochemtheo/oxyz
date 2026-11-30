@@ -4,10 +4,12 @@ and ASE equivalence through `oxyz.ase.from_atoms`.
 
 from __future__ import annotations
 
+import gc
 import gzip
 import importlib.util
 import io
 import sys
+import weakref
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -343,6 +345,32 @@ def test_writer_write_after_a_caught_error_raises_it_again() -> None:
     with pytest.raises(ValueError, match="stream refused") as excinfo:
         writer.write(frames)
     assert excinfo.value is stream.error
+
+
+def test_writer_and_stream_are_collected_after_failed_write() -> None:
+    stream = RaisesOnWrite()
+    writer = oxyz.Writer(stream)
+    with pytest.raises(ValueError, match="stream refused"):
+        writer.write(oxyz.read(WATER) * 200)
+    writer_ref, stream_ref = weakref.ref(writer), weakref.ref(stream)
+    del writer, stream
+    gc.collect()
+    assert writer_ref() is None
+    assert stream_ref() is None
+
+
+def test_writer_and_stream_back_reference_are_collected() -> None:
+    class Stream(io.BytesIO):
+        writer: oxyz.Writer
+
+    stream = Stream()
+    writer = oxyz.Writer(stream)
+    stream.writer = writer
+    writer_ref, stream_ref = weakref.ref(writer), weakref.ref(stream)
+    del writer, stream
+    gc.collect()
+    assert writer_ref() is None
+    assert stream_ref() is None
 
 
 class RaisesOnFlush(io.BytesIO):
