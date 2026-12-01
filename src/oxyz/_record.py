@@ -906,7 +906,7 @@ def resolved_fields(
         fields,
         units=units,
         schema=None,
-        defaults=((record, record.__record_units__),),
+        defaults=((record, record.__record_units__, [n for n, _, _ in fields]),),
         name=record.__name__,
     )
 

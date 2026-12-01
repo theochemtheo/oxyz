@@ -480,11 +480,18 @@ class RecordBatch[R: Record](FrameLayout, metaclass=RecordBatchMeta):
         Call it on `RecordBatch[R]` or a declared batch class. For a union,
         a key every member requires is required, and every other key is
         optional, and the class default is written only where every member
-        has the same one.
+        that declares a quantity field, or every member if none does, has
+        the same one.
         """
         union = cls._record_layout().union
         if units is None:
-            defaults = {system_key(default) for default in union.units}
+            quantities = {name for name, field, _ in union.fields if field.has_unit}
+            declaring = [
+                default
+                for default, names in zip(union.units, union.member_fields, strict=True)
+                if quantities.intersection(names)
+            ]
+            defaults = {system_key(default) for default in declaring or union.units}
             units = defaults.pop() if len(defaults) == 1 else None
         return described_spec(union.name, union.fields, union, units)
 

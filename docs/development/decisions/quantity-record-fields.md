@@ -38,12 +38,15 @@ where the other does not. A quantity built in Python with a display unit prints
 in that unit, with its magnitude, as quantype's own `repr` does.
 
 `R.from_frame` and `RecordBatch[R].from_batch` take `units=` but no schema, so a
-unit given only in a schema rule cannot reach them. A union resolves one system
-for the file; members whose class defaults differ raise unless the read or the
-schema names one, and members sharing a quantity key must agree on its declared
-unit. Typed-key lookup of a quantity field, `batch[R.field]`, is typed through
-quantype's per-kind `to_numpy()`, matched by a private protocol in oxyz, so oxyz
-holds no per-kind overloads.
+unit given only in a schema rule cannot reach them. In a union, a field takes
+the class default of the members that declare it, and they must have the same
+one, a member with none included, unless the read or the schema names a system.
+A member's default is never lent to a field it does not declare. Members sharing
+a quantity key must agree on its declared unit. A union's `spec()` writes the
+default shared by the members declaring a quantity field. Typed-key lookup of a
+quantity field, `batch[R.field]`, is typed through quantype's per-kind
+`to_numpy()`, matched by a private protocol in oxyz, so oxyz holds no per-kind
+overloads.
 
 The `quantype` extra only pins a supported version. The core never imports
 quantype: `import oxyz`, plain reads, plain records, `units=` on a plain record

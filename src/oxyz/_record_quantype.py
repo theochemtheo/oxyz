@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeGuard, cast
@@ -49,7 +50,7 @@ from oxyz._schema_match import SchemaError  # noqa: E402
 from oxyz._schema_spec import UNIT_SYSTEMS  # noqa: E402
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Collection, Sequence
 
     from quantype import Quantity
     from quantype.systems import AnySystem
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
 
     type _Fields = tuple[tuple[str, FieldType, FieldSpec[Any]], ...]
     type _Cast = Callable[[Any, bool], Quantity[Any, Any, Any]]
+    type _Default = tuple[type, str | type[UnitSystem] | None, Collection[str]]
 
 
 @dataclass(frozen=True)
@@ -338,7 +340,7 @@ def resolve_fields(
     *,
     units: str | type[UnitSystem] | None,
     schema: SchemaSpec | None,
-    defaults: Sequence[tuple[type, str | type[UnitSystem] | None]],
+    defaults: Sequence[_Default],
     name: str,
 ) -> _Fields:
     """Return `fields` with each quantity field's file unit resolved.
@@ -346,21 +348,25 @@ def resolve_fields(
     A unit on the field, or in `schema`'s rule for its key, wins; they must
     agree. Otherwise the field takes its kind's unit in the file's unit
     system: `units`, the read's, or `schema.units`, which `bind` has
-    checked agree, else the class default of the members, `defaults`
-    holding each member and its default, which must be one. `name` names
-    the record or union in errors.
+    checked agree, else the class default of the members that declare the
+    field, which must be one. `defaults` holds each member, its default
+    and the names of the fields it declares. `name` names the record or
+    union in errors.
 
     Raises `SchemaError` naming the key for disagreeing units or systems, a
     unit quantype cannot resolve for the kind, a system with no unit for
     it, a rule naming another quantity, or no unit at all.
     """
     union = len(defaults) > 1
-    found: list[type[UnitSystem]] = []
+    found: dict[tuple[type, ...], type[UnitSystem]] = {}
 
-    def file_system() -> type[UnitSystem]:
-        if not found:
-            found.append(_file_system(units, schema, defaults))
-        return found[0]
+    def file_system(field_name: str) -> type[UnitSystem]:
+        # A member that does not declare the field lends it no default.
+        declaring = [(m, d) for m, d, names in defaults if field_name in names]
+        members = tuple(member for member, _ in declaring)
+        if members not in found:
+            found[members] = _file_system(units, schema, declaring)
+        return found[members]
 
     resolved: list[tuple[str, FieldType, FieldSpec[Any]]] = []
     for field_name, field, spec in fields:
@@ -371,7 +377,11 @@ def resolve_fields(
         assert key is not None  # noqa: S101 — type-narrowing only
         where = f"{field_name} (in {name})" if union else f"{name}.{field_name}"
         try:
-            own = _resolved(field, _rule(schema, field.axis, key), file_system)
+            own = _resolved(
+                field,
+                _rule(schema, field.axis, key),
+                functools.partial(file_system, field_name),
+            )
         except _Unresolved as error:
             raise SchemaError(f"{where}: {error}", name=key) from error.__cause__
         resolved.append((field_name, own, spec))

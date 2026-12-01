@@ -231,13 +231,14 @@ which take no schema: a unit given only in a schema rule cannot reach them.
 `units=` without `record=` raises `ValueError`.
 
 A unit name quantype cannot resolve, a unit of the wrong kind, a field with no
-unit, disagreeing field-level units, or union members whose class defaults
-differ when neither the read nor the schema names a system, raise `SchemaError`
-naming the field. A read's `units=` that disagrees with the schema's `units:`
-raises `SchemaError` naming both. An unknown system name raises `ValueError`
-listing the built-in names, at class definition, when the schema is built, or
-on the call. All of these are raised before the file is opened; once a read has
-bound its record, it does not fail on units.
+unit, disagreeing field-level units, or union members declaring one field whose
+class defaults differ when neither the read nor the schema names a system, raise
+`SchemaError` naming the field. A member's default, or its lack of one, applies
+only to the fields it declares. A read's `units=` that disagrees with the
+schema's `units:` raises `SchemaError` naming both. An unknown system name
+raises `ValueError` listing the built-in names, at class definition, when the
+schema is built, or on the call. All of these are raised before the file is
+opened; once a read has bound its record, it does not fail on units.
 
 ```python title="Override one field, or keep the file's unit"
 class HartreeEnergy(Record, units="ase"):

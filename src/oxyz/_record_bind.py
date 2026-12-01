@@ -376,7 +376,7 @@ def _bind(
             fields,
             units=units,
             schema=schema,
-            defaults=tuple(zip(members, union.units, strict=True)),
+            defaults=tuple(zip(members, union.units, union.member_fields, strict=True)),
             name=name,
         )
     reported = _reported(fields, union)

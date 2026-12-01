@@ -1563,3 +1563,65 @@ def test_union_members_disagreeing_on_a_declared_unit_are_rejected() -> None:
 
     with pytest.raises(TypeError, match=r"energy.*in hartree.*in eV"):
         oxyz.read(MAD, record=InHartree | InEv)
+
+
+class Labelled(Record, units="ase"):
+    energy: Meta[Energy[float]] = Meta()
+
+
+class Unlabelled(Record):
+    label: Meta[str] = Meta(fill="")
+
+
+class SharedNoDefault(Record):
+    energy: Meta[Energy[float]] = Meta()
+    label: Meta[str] = Meta()
+
+
+class SharedAtomic(Record, units="atomic"):
+    energy: Meta[Energy[float]] = Meta()
+    label: Meta[str] = Meta()
+
+
+def _labelled_and_not(tmp_path: Path) -> Path:
+    path = tmp_path / "mixed.xyz"
+    path.write_text(
+        "".join(
+            f"1\n{info} Properties=species:S:1:pos:R:3\nH 0 0 0\n"
+            for info in ("energy=-1.5", "label=x", "energy=2.0")
+        )
+    )
+    return path
+
+
+def test_only_members_declaring_a_quantity_field_give_its_class_default(
+    tmp_path: Path,
+) -> None:
+    path = _labelled_and_not(tmp_path)
+    union = Labelled | Unlabelled
+    records = oxyz.read(path, record=union)
+    assert records == [
+        oxyz.read(path, 0, record=Labelled),
+        oxyz.read(path, 1, record=Unlabelled),
+        oxyz.read(path, 2, record=Labelled),
+    ]
+    assert list(oxyz.read_batch(path, record=oxyz.RecordBatch[union])) == records
+    assert oxyz.RecordBatch[union].spec().units == "ase"
+
+
+@pytest.mark.parametrize(
+    ("other", "pattern"),
+    [
+        (SharedNoDefault, r"Labelled \(ase\), SharedNoDefault \(none\)"),
+        (SharedAtomic, r"Labelled \(ase\), SharedAtomic \(atomic\)"),
+    ],
+)
+def test_members_sharing_a_quantity_field_must_share_a_class_default(
+    tmp_path: Path, other: Any, pattern: str
+) -> None:
+    path = _labelled_and_not(tmp_path)
+    with pytest.raises(SchemaError, match=pattern) as e:
+        oxyz.read(path, record=Labelled | other)
+    assert (e.value.name, e.value.frame_index) == ("energy", None)
+    assert oxyz.RecordBatch[Labelled | other].spec().units is None
+    bind(Labelled | other, units="ase")
