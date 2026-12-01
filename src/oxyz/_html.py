@@ -132,13 +132,15 @@ def _fields(
     last: str,
     fields: Mapping[str, object],
     format_: Callable[[object], str],
+    units: Mapping[str, str] | None = None,
 ) -> str:
+    units = units or {}
     rows = [
         [
             html.escape(name),
             _cell(dtype_text, value),
             _cell(shape_text, value),
-            _cell(format_, value),
+            _cell(format_, value) + _unit(units.get(name, "")),
         ]
         for name, value in fields.items()
     ]
@@ -169,22 +171,41 @@ def batch(obj: Batch) -> str:
     )
 
 
+def _unit(unit: str) -> str:
+    return f" {html.escape(unit)}" if unit else ""
+
+
 def record(obj: Record) -> str:
-    values = {name: getattr(obj, name) for name, _, _ in type(obj).__record_fields__}
+    shown = {
+        name: field.shown(getattr(obj, name))
+        for name, field, _ in type(obj).__record_fields__
+    }
     return _page(
         type(obj).__name__,
         [f"{obj.n_atoms} atoms"],
-        _fields("fields", "value", values, value_text),
+        _fields(
+            "fields",
+            "value",
+            {name: value for name, (value, _) in shown.items()},
+            value_text,
+            {name: unit for name, (_, unit) in shown.items()},
+        ),
     )
 
 
 def record_batch(obj: RecordBatch[Any]) -> str:
     fields = type(obj).__batch_layout__.fields
-    values = {name: getattr(obj, name) for name in fields}
+    shown = {name: field.shown(getattr(obj, name)) for name, field in fields.items()}
     return _page(
         type(obj).__name__,
         [f"{obj.n_frames} frames", _atoms(obj.n_atoms, obj.total_atoms)],
-        _fields("fields", "preview", values, rows_text),
+        _fields(
+            "fields",
+            "preview",
+            {name: value for name, (value, _) in shown.items()},
+            rows_text,
+            {name: unit for name, (_, unit) in shown.items()},
+        ),
     )
 
 

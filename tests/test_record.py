@@ -289,6 +289,23 @@ def test_class_units_on_a_plain_record_are_validated_only():
         type("U", (Record,), {}, units=int)
 
 
+def test_read_units_on_a_plain_record_are_validated_only(tmp_path):
+    class S(Record):
+        energy: Meta[float] = Meta()
+
+    raw = oxyz.read(MAD, 0).metadata["energy"]
+    assert oxyz.read(MAD, 0, record=S, units="atomic").energy == raw
+    assert bind(S, units="ase") is bind(S, units="ase")
+    bad = tmp_path / "unparseable.xyz"
+    bad.write_text("not an atom count\n")
+    with pytest.raises(ValueError, match=r"^units 'ASE' .*atomistic, ase"):
+        oxyz.read(bad, record=S, units="ASE")
+    with pytest.raises(TypeError, match=r"^units must be"):
+        oxyz.read_batch(bad, record=oxyz.RecordBatch[S], units=int)  # ty: ignore[no-matching-overload]
+    with pytest.raises(ValueError, match="record="):
+        oxyz.read(MAD, 0, units="ase")  # ty: ignore[no-matching-overload]
+
+
 class _LookalikeUnit:
     """A class named like quantype's `Unit`, from a package that is not quantype."""
 

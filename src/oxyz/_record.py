@@ -457,15 +457,19 @@ def _is_unit(item: object) -> TypeGuard[Unit[Any]]:
     return kind.__name__ == "Unit" and in_quantype(kind.__module__)
 
 
-def _check_units(name: str, units: object) -> None:
-    """Check a class's `units=` without importing quantype."""
+def check_units(units: object) -> None:
+    """Check a `units=` value without importing quantype.
+
+    Raises `ValueError` for a name that is not a built-in system's, and
+    `TypeError` for anything but a name or a quantype `UnitSystem` subclass.
+    """
     from oxyz._record_fields import in_quantype
     from oxyz._schema_spec import UNIT_SYSTEMS
 
     if isinstance(units, str):
         if units not in UNIT_SYSTEMS:
             raise ValueError(
-                f"{name}: units {units!r} is not a built-in unit system; use one "
+                f"units {units!r} is not a built-in unit system; use one "
                 f"of {', '.join(UNIT_SYSTEMS)}"
             )
     elif not (
@@ -476,7 +480,7 @@ def _check_units(name: str, units: object) -> None:
         )
     ):
         raise TypeError(
-            f"{name}: units must be a built-in unit system's name or a quantype "
+            f"units must be a built-in unit system's name or a quantype "
             f"UnitSystem subclass, got {units!r}"
         )
 
@@ -507,7 +511,10 @@ class RecordMeta(type):
         if strict is not None and not isinstance(strict, bool):
             raise TypeError(f"{name}: strict must be a bool, got {strict!r}")
         if units is not None:
-            _check_units(name, units)
+            try:
+                check_units(units)
+            except (TypeError, ValueError) as error:
+                raise type(error)(f"{name}: {error}") from None
         namespace = dict(namespace)
         annotations = _namespace_annotations(namespace)
         root = not any(isinstance(base, RecordMeta) for base in bases)

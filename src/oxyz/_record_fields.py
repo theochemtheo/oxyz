@@ -10,6 +10,7 @@ from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
+    ClassVar,
     Literal,
     TypeAliasType,
     Union,
@@ -63,7 +64,10 @@ class FieldType:
 
     The frame form describes a record's value; the batch form (`batch_form`)
     the value a batch holds, with a leading frame axis on per-frame fields.
+    `has_unit` marks a type whose file unit is resolved at binding.
     """
+
+    has_unit: ClassVar[bool] = False
 
     kind: Kind
     axis: Literal["column", "metadata"]
@@ -188,15 +192,18 @@ class FieldType:
             and optional == own_optional
         )
 
-    def filled(self, fill: Fill, *, rows: int) -> object:
-        """Return `fill` as a value of this form; `rows` sizes a leading row axis."""
+    def filled(self, fill: Fill, *, rows: int, owned: bool = True) -> object:
+        """Return `fill` as a value of this form; `rows` sizes a leading row axis.
+
+        Unless `owned`, an array comes back read-only.
+        """
         dims = self._stored_shape(rows)
         if self.kind == Kind.STR:
             return _repeated(fill, dims)
         if not dims:
             return _SCALAR_TYPES[self.kind](fill)
         full = np.full(dims, fill, dtype=_DTYPES[self.kind])
-        return self._cast_array(full, owned=True)
+        return self._cast_array(full, owned=owned)
 
     def empty(self) -> object:
         """Return a zero-row value of the batch form."""
@@ -214,6 +221,10 @@ class FieldType:
         if isinstance(value, (np.ndarray, list)):
             return _summary.summarise(value)
         return repr(value)
+
+    def shown(self, value: object) -> tuple[object, str]:
+        """Return the numbers a notebook shows for a value, and their unit or `""`."""
+        return value, ""
 
     def _promotes(self, kind: Kind | None) -> bool:
         return kind == Kind.INT and self.kind == Kind.REAL
@@ -302,10 +313,7 @@ def field_value(
             return None
         if spec.fill is None:
             raise SchemaError(f"{field.axis} {key!r}: missing (required)", name=key)
-        value = field.filled(spec.fill, rows=rows)
-        if isinstance(value, np.ndarray) and not owned:
-            value.flags.writeable = False
-        return value
+        return field.filled(spec.fill, rows=rows, owned=owned)
     raw = stored[key]
     if not checked:
         return field.cast(raw, owned=owned)
@@ -348,10 +356,7 @@ def batch_value(
                 else "missing (required)"
             )
             raise SchemaError(f"{where}: {reason}", name=key)
-        value = batched.filled(fill, rows=rows)
-        if isinstance(value, np.ndarray):
-            value.flags.writeable = False
-        return value, False
+        return batched.filled(fill, rows=rows, owned=False), False
     raw = stored[key]
     found = _stored_kind(raw)
     if not field.takes(found, strict=strict):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeGuard, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -14,6 +14,7 @@ from quantype import Unit
 from quantype.systems import BUILTIN_SYSTEMS, NoSystem, UnitSystem, system_named
 from quantype.typing import quantity_type
 
+from oxyz import _summary
 from oxyz._project import _fill_matches_kind
 from oxyz._record_fields import (
     FieldType,
@@ -24,13 +25,20 @@ from oxyz._record_fields import (
     _unsupported,
 )
 from oxyz._schema import Kind
+from oxyz._schema_match import SchemaError
 from oxyz._schema_spec import UNIT_SYSTEMS
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
     from quantype import Quantity
     from quantype.systems import AnySystem
 
-    from oxyz._record import FieldSpec
+    from oxyz._record import FieldSpec, Fill
+    from oxyz._schema_spec import ColumnRule, MetadataRule, SchemaSpec
+
+    type _Fields = tuple[tuple[str, FieldType, FieldSpec[Any]], ...]
+    type _Cast = Callable[[Any, bool], Quantity[Any, Any, Any]]
 
 _MIN = (0, 5)
 _BELOW = (0, 6)
@@ -55,16 +63,91 @@ class QuantityField(FieldType):
 
     `declared` is the unit given on the field, unresolved; `unit` the file's
     unit for the field, set at binding, and left out of `==` and `hash`.
+    Only a field with `unit` set can cast, fill or build an empty value.
     """
+
+    has_unit: ClassVar[bool] = True
 
     quantity: type[Quantity[Any, Any, Any]] | None = None
     system: type[AnySystem] = NoSystem
     declared: Unit[Any] | str | None = None
     unit: Unit[Any] | None = dataclasses.field(default=None, compare=False)
+    _wrap: _Cast | None = dataclasses.field(
+        default=None, init=False, compare=False, repr=False
+    )
+
+    def __post_init__(self) -> None:
+        if self.unit is not None:
+            object.__setattr__(self, "_wrap", self._cast_for(self.unit))
 
     def resolved(self, unit: Unit[Any]) -> QuantityField:
-        """Return this field with the file's unit set."""
+        """Return this field with the file's unit set, and its cast chosen."""
         return dataclasses.replace(self, unit=unit)
+
+    def check(self, value: object, *, rows: int | None) -> None:
+        """Raise unless `value` is this field's kind and system, of its storage form.
+
+        A wrong kind, system or dtype is a `TypeError`; a wrong shape or row
+        count a `ValueError`.
+        """
+        if value is None:
+            super().check(value, rows=rows)
+            return
+        if not self._holds(value):
+            kind = self._kind().kind
+            raise TypeError(f"expected {kind}, got {type(value).__name__}")
+        if value.system is not self.system:
+            raise TypeError(
+                f"expected system {self.system.__name__}, got {value.system.__name__}"
+            )
+        super().check(self._numbers(value), rows=rows)
+
+    def cast(self, raw: object, *, owned: bool) -> object:
+        """Turn a stored value, in the file's unit, into the field's quantity.
+
+        Unless `owned`, its numbers are read-only: a view of `raw` where the
+        file's unit is stored as given, else a converted copy.
+        """
+        return self._cast()(super().cast(raw, owned=owned), owned)
+
+    def unbox(self, row: object) -> object:
+        """Turn one batch row into the frame value: a float quantity for a scalar."""
+        if self.axis == "metadata" and not self.shape and self.layout == "plain":
+            return cast("Quantity[Any, Any, Any]", row).item()
+        return row
+
+    def filled(self, fill: Fill, *, rows: int, owned: bool = True) -> object:
+        """Return `fill`, a number in the file's unit, as this form's quantity."""
+        return self._cast()(super().filled(fill, rows=rows, owned=owned), owned)
+
+    def empty(self) -> object:
+        """Return a zero-row quantity of the batch form."""
+        return self._cast()(super().empty(), True)  # noqa: FBT003 — a fresh array is owned
+
+    def equal(self, a: object, b: object) -> bool:
+        """Report whether two quantities share kind and system and hold equal values.
+
+        `b` is read in `a`'s unit; NaN equals NaN.
+        """
+        if not (self._holds(a) and self._holds(b)):
+            return a is b
+        if type(a) is not type(b) or a.system is not b.system:
+            return False
+        return _summary.values_equal(self._numbers(a), b.magnitude(a.unit))
+
+    def summarise(self, value: object) -> str:
+        """Describe a quantity: `Force(float64[3, 3] eV/Å, ASE)`, `Energy(-1.5 Ha)`."""
+        if not self._holds(value):
+            return super().summarise(value)
+        system = "" if value.system is NoSystem else f", {value.system.__name__}"
+        plain = super().summarise(self._numbers(value))
+        return f"{type(value).__name__}({plain} {_symbol(value)}{system})"
+
+    def shown(self, value: object) -> tuple[object, str]:
+        """Return a quantity's numbers and its unit's symbol."""
+        if not self._holds(value):
+            return value, ""
+        return self._numbers(value), _symbol(value)
 
     def annotation(self) -> object:
         """Return the canonical annotation of this form's value."""
@@ -105,6 +188,50 @@ class QuantityField(FieldType):
     def _storage(self) -> object:
         leading, trailing = self._value_shape()
         return npt.NDArray[np.float64] if leading or trailing else float
+
+    def _kind(self) -> type[Quantity[Any, Any, Any]]:
+        assert self.quantity is not None  # noqa: S101 — type-narrowing only
+        return self.quantity
+
+    def _holds(self, value: object) -> TypeGuard[Quantity[Any, Any, Any]]:
+        return isinstance(value, self._kind())
+
+    def _numbers(self, value: Quantity[Any, Any, Any]) -> object:
+        """Return a quantity's numbers: its value in its system, else its magnitude."""
+        return value.magnitude() if self.system is NoSystem else value.value
+
+    def _cast(self) -> _Cast:
+        if self._wrap is None:
+            raise TypeError(f"{self.declaration()} has no file unit; bind it first")
+        return self._wrap
+
+    def _cast_for(self, unit: Unit[Any]) -> _Cast:
+        """Choose the cast for numbers in `unit`: wrap them as given, or convert."""
+        # A type checker cannot subscript `type[Quantity]`; quantype can at runtime.
+        kind: Any = self._kind()
+        system = self.system
+        storage = self._storage()
+        if system is NoSystem:
+            try:
+                kind.from_magnitude(np.zeros(()), unit)
+            except ValueError:
+                typed = kind[storage]
+                return lambda raw, _owned: typed(raw, unit)
+            from_magnitude = kind.from_magnitude
+            return lambda raw, _owned: from_magnitude(raw, unit)
+        system = cast("type[UnitSystem]", system)
+        if unit == system.unit_for(kind):
+            from_value = kind.from_value
+            return lambda raw, _owned: from_value(raw, system)
+        converted = kind[storage, system]
+
+        def convert(raw: object, owned: bool) -> Quantity[Any, Any, Any]:  # noqa: FBT001 — the cast's positional signature
+            value = converted(raw, unit, display=False)
+            if not owned and isinstance(value.value, np.ndarray):
+                value.value.flags.writeable = False
+            return value
+
+        return convert
 
 
 def quantity_field(
@@ -203,3 +330,133 @@ def system_name(system: type[UnitSystem]) -> str:
             f"unit system {system.name!r} is not built in, so a schema cannot name it"
         )
     return system.name
+
+
+def resolve_fields(
+    fields: _Fields,
+    *,
+    units: str | type[UnitSystem] | None,
+    schema: SchemaSpec | None,
+    defaults: Mapping[str, str | type[UnitSystem] | None],
+    name: str,
+) -> _Fields:
+    """Return `fields` with each quantity field's file unit resolved.
+
+    A unit on the field, or in `schema`'s rule for its key, wins; they must
+    agree. Otherwise the field takes its kind's unit in the file's unit
+    system: `units`, the read's, or `schema.units`, which must agree, else
+    the class default of the members, named by `defaults`, which must be
+    one. `name` names the record or union in errors.
+
+    Raises `SchemaError` naming the key for disagreeing units or systems, a
+    unit quantype cannot resolve for the kind, a rule naming another
+    quantity, or no unit at all.
+    """
+    union = len(defaults) > 1
+    file_system: type[UnitSystem] | None = None
+    resolved: list[tuple[str, FieldType, FieldSpec[Any]]] = []
+    for field_name, field, spec in fields:
+        if not isinstance(field, QuantityField):
+            resolved.append((field_name, field, spec))
+            continue
+        key = spec.key
+        assert key is not None  # noqa: S101 — type-narrowing only
+        where = f"{field_name} (in {name})" if union else f"{name}.{field_name}"
+        try:
+            unit = _field_unit(field, _rule(schema, field.axis, key))
+            if unit is None:
+                file_system = file_system or _file_system(units, schema, defaults)
+                unit = file_system.unit_for(field._kind())  # noqa: SLF001 — same module
+        except _Unresolved as error:
+            raise SchemaError(f"{where}: {error}", name=key) from error.__cause__
+        resolved.append((field_name, field.resolved(unit), spec))
+    return tuple(resolved)
+
+
+class _Unresolved(Exception):  # noqa: N818 — re-raised as a SchemaError
+    pass
+
+
+def _rule(
+    schema: SchemaSpec | None, axis: Literal["column", "metadata"], key: str
+) -> ColumnRule | MetadataRule | None:
+    return None if schema is None else schema.rule_for(key, axis)
+
+
+def _field_unit(
+    field: QuantityField, rule: ColumnRule | MetadataRule | None
+) -> Unit[Any] | None:
+    """Return the unit the field or its schema rule declares, or `None`."""
+    kind = field._kind()  # noqa: SLF001 — same module
+    if rule is not None and rule.quantity not in {None, kind.__name__}:
+        raise _Unresolved(
+            f"schema= gives quantity {rule.quantity!r}, the record reads "
+            f"{kind.__name__}"
+        )
+    sources = [
+        (declared, where)
+        for declared, where in (
+            (field.declared, "on the field"),
+            (None if rule is None else rule.unit, "in schema="),
+        )
+        if declared is not None
+    ]
+    units = []
+    for declared, _ in sources:
+        try:
+            units.append(resolve_unit(declared, kind))
+        except (TypeError, ValueError) as error:
+            raise _Unresolved(str(error)) from error
+    if any(unit != units[0] for unit in units):
+        given = " and ".join(f"{_unit_name(d)!r} {where}" for d, where in sources)
+        raise _Unresolved(f"units disagree: {given}")
+    return units[0] if units else None
+
+
+def _file_system(
+    units: str | type[UnitSystem] | None,
+    schema: SchemaSpec | None,
+    defaults: Mapping[str, str | type[UnitSystem] | None],
+) -> type[UnitSystem]:
+    """Return the file's unit system: the read's or the schema's, else the classes'."""
+    named = schema.units if schema is not None else None
+    if units is not None and named is not None:
+        read, written = resolve_system(units), resolve_system(named)
+        if read is not written:
+            raise _Unresolved(
+                f"units={read.name!r} on the read and units: {written.name!r} "
+                "in the schema disagree"
+            )
+        return read
+    if units is not None or named is not None:
+        return resolve_system(cast("str | type[UnitSystem]", units or named))
+    found = {
+        member: None if default is None else resolve_system(default)
+        for member, default in defaults.items()
+    }
+    systems = set(found.values())
+    if len(systems) > 1:
+        members = ", ".join(
+            f"{member} ({'none' if system is None else system.name})"
+            for member, system in found.items()
+        )
+        raise _Unresolved(
+            f"the members' class units differ: {members}; name the file's units "
+            "with units= on the read or in the schema"
+        )
+    system = next(iter(systems), None)
+    if system is None:
+        raise _Unresolved(
+            "no unit declared; give the field a unit=, or name the file's unit "
+            "system with units= on the read, in the schema or on the class"
+        )
+    return system
+
+
+def _symbol(value: Quantity[Any, Any, Any]) -> str:
+    unit = value.unit
+    return "" if unit is None else unit.symbol
+
+
+def _unit_name(unit: str | Unit[Any]) -> str:
+    return unit if isinstance(unit, str) else unit.name

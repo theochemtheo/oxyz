@@ -24,6 +24,7 @@ from oxyz._frames import (
     _check_threads,
     _open_first_frame,
     _projection,
+    _require_record_for_units,
     _require_schema_for_mode,
 )
 from oxyz._lookup import NameLookup
@@ -32,6 +33,8 @@ from oxyz._schema_match import Conformance
 from oxyz._schema_spec import FrameRule, Mode, SchemaSpec
 
 if TYPE_CHECKING:
+    from quantype.systems import UnitSystem
+
     from oxyz import _record, _record_batch, _record_bind
     from oxyz._rust import ProjectedBatch, ProjectionPlan
 else:
@@ -401,6 +404,7 @@ def read_batch[B: RecordBatch[Any]](
     record: type[B],
     threads: int | None = ...,
     schema: SchemaSpec | str | Path | None = ...,
+    units: str | type[UnitSystem] | None = ...,
     conformance: Conformance = ...,
     compression: Compression = ...,
     member: str | None = ...,
@@ -416,6 +420,7 @@ def read_batch(
     record: None = ...,
     threads: int | None = ...,
     schema: SchemaSpec | str | Path | None = ...,
+    units: None = ...,
     conformance: Conformance = ...,
     mode: Mode | None = ...,
     compression: Compression = ...,
@@ -431,6 +436,7 @@ def read_batch[B: RecordBatch[Any]](  # noqa: PLR0913  the read/schema/projectio
     record: type[B] | None = None,
     threads: int | None = None,
     schema: SchemaSpec | str | Path | None = None,
+    units: str | type[UnitSystem] | None = None,
     conformance: Conformance = "required",
     mode: Mode | None = None,
     compression: Compression = "infer",
@@ -477,6 +483,8 @@ def read_batch[B: RecordBatch[Any]](  # noqa: PLR0913  the read/schema/projectio
         `None` parses on every core; `1` is serial. The batch is identical.
     schema
         A `SchemaSpec`, or a path to a schema file.
+    units
+        With `record`, the file's unit system; see `read`.
     conformance
         How a schema deviation is handled: `"strict"`, `"required"` (default),
         or `"warn"`.
@@ -504,15 +512,16 @@ def read_batch[B: RecordBatch[Any]](  # noqa: PLR0913  the read/schema/projectio
         On an out-of-range or negative explicit index.
     oxyz.SchemaError
         With `record`, as for `read`. Before reading: `schema` disagrees
-        with the record, or an integer, bool or string field that is
-        `X | None`, or that some member of a union lacks, has no `fill=`.
+        with the record, an integer, bool or string field that is
+        `X | None`, or that some member of a union lacks, has no `fill=`,
+        or a quantity field's unit cannot be resolved, as for `read`.
     TypeError
         `record` is not the batch class of a `Record` subclass, or of a
         union of sibling ones that agree on their shared keys and tell each
         frame apart; a `Record` subclass `R` is named here as
-        `RecordBatch[R]`.
+        `RecordBatch[R]`; `units` as for `read`.
     ValueError
-        `mode` is given with `record`.
+        `mode` is given with `record`; `units` as for `read`.
 
     Examples
     --------
@@ -526,7 +535,9 @@ def read_batch[B: RecordBatch[Any]](  # noqa: PLR0913  the read/schema/projectio
     _check_threads(threads)
     binding = None
     if record is not None:
-        binding = _bind_record(record, schema, mode, batch=True)
+        binding = _bind_record(record, schema, mode, units=units, batch=True)
+    else:
+        _require_record_for_units(units)
     _require_schema_for_mode(schema, mode)
     projection = None
     spec = None
@@ -645,6 +656,7 @@ def iread_batch[B: RecordBatch[Any]](
     seed: int | None = ...,
     threads: int | None = ...,
     schema: SchemaSpec | str | Path | None = ...,
+    units: str | type[UnitSystem] | None = ...,
     conformance: Conformance = ...,
     compression: Compression = ...,
     member: str | None = ...,
@@ -665,6 +677,7 @@ def iread_batch(
     seed: int | None = ...,
     threads: int | None = ...,
     schema: SchemaSpec | str | Path | None = ...,
+    units: None = ...,
     conformance: Conformance = ...,
     mode: Mode | None = ...,
     compression: Compression = ...,
@@ -685,6 +698,7 @@ def iread_batch[B: RecordBatch[Any]](  # noqa: C901, PLR0913, PLR0912  the keywo
     seed: int | None = None,
     threads: int | None = None,
     schema: SchemaSpec | str | Path | None = None,
+    units: str | type[UnitSystem] | None = None,
     conformance: Conformance = "required",
     mode: Mode | None = None,
     compression: Compression = "infer",
@@ -738,6 +752,8 @@ def iread_batch[B: RecordBatch[Any]](  # noqa: C901, PLR0913, PLR0912  the keywo
         serial.
     schema
         A `SchemaSpec`, or a path to a schema file; see `read_batch`.
+    units
+        With `record`, the file's unit system; see `read`.
     conformance
         How a schema deviation is handled; see `read_batch`.
     mode
@@ -759,13 +775,14 @@ def iread_batch[B: RecordBatch[Any]](  # noqa: C901, PLR0913, PLR0912  the keywo
     ------
     ValueError
         On an invalid combination of options, or a strategy the source cannot
-        support; `mode` given with `record`.
+        support; `mode` given with `record`; `units` as for `read`.
     oxyz.SchemaError
-        With `record`, as for `read_batch`. A disagreeing `schema`, or a
-        field that needs a `fill=`, raises from this call, before
-        any frame is read.
+        With `record`, as for `read_batch`. A disagreeing `schema`, a
+        field that needs a `fill=` or an unresolvable unit raises from this
+        call, before any frame is read.
     TypeError
-        `record` is not a batch class; see `read_batch`.
+        `record` is not a batch class; see `read_batch`. `units` as for
+        `read`.
 
     Examples
     --------
@@ -805,7 +822,9 @@ def iread_batch[B: RecordBatch[Any]](  # noqa: C901, PLR0913, PLR0912  the keywo
     _check_threads(threads)
     binding = None
     if record is not None:
-        binding = _bind_record(record, schema, mode, batch=True)
+        binding = _bind_record(record, schema, mode, units=units, batch=True)
+    else:
+        _require_record_for_units(units)
     _require_schema_for_mode(schema, mode)
     projection = None
     spec = None

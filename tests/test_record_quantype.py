@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pickle
+import re
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -14,14 +16,28 @@ from quantype import (
     Force,
     Length,
     Pressure,
+    Temperature,
     Unit,  # noqa: F401 — named in DEFINITION_ERRORS
     u,
 )
+from quantype import testing as qt
 from quantype.products import ForceAtomCount  # noqa: F401 — named in DEFINITION_ERRORS
-from quantype.systems import ASE, BUILTIN_SYSTEMS, NoSystem, UnitSystem
+from quantype.systems import ASE, BUILTIN_SYSTEMS, Atomic, NoSystem, UnitSystem
 from quantype.typing import quantity_type
 
-from oxyz import Cell, Column, Matrix3, Meta, Record, _record_quantype
+import oxyz
+from oxyz import (
+    Cell,
+    Column,
+    Matrix3,
+    Meta,
+    MetadataRule,
+    Record,
+    SchemaError,
+    SchemaSpec,
+    _record_quantype,
+)
+from oxyz._record_bind import bind
 from oxyz._record_fields import FieldType
 from oxyz._record_quantype import (
     QuantityField,
@@ -335,3 +351,517 @@ def test_unsupported_quantype_version_gives_the_install_hint(version: str) -> No
 @pytest.mark.parametrize("version", ["0.5.0", "0.5.12", "0.5.1rc1"])
 def test_supported_quantype_versions_pass(version: str) -> None:
     _record_quantype._check_version(version)
+
+
+def _in_atomic(value: Any, kind: Any) -> Any:
+    return kind.from_value(value, ASE).magnitude(Atomic.unit_for(kind))
+
+
+@pytest.fixture(scope="module")
+def atomic_twin(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The first 20 MAD frames rewritten in hartree, bohr and Ha/a0, with oxyz.write."""
+    frames = []
+    for frame in oxyz.read(MAD, slice(0, 20)):
+        columns = dict(frame.columns)
+        columns["pos"] = _in_atomic(columns["pos"], Length)
+        columns["forces"] = _in_atomic(columns["forces"], Force)
+        metadata = dict(frame.metadata)
+        metadata["energy"] = _in_atomic(metadata["energy"], Energy)
+        if "Lattice" in metadata:
+            metadata["Lattice"] = _in_atomic(metadata["Lattice"], Length)
+        if "stress" in metadata:
+            metadata["stress"] = _in_atomic(metadata["stress"], Pressure)
+        frames.append(oxyz.Frame(frame.n_atoms, columns, metadata))
+    path = tmp_path_factory.mktemp("twin") / "atomic.extxyz"
+    oxyz.write(path, frames)
+    return path
+
+
+def unparseable(tmp_path: Path) -> Path:
+    """A file whose first line is not an atom count, so reading it fails."""
+    path = tmp_path / "unparseable.xyz"
+    path.write_text("not an atom count\n")
+    return path
+
+
+def test_golden_against_quantype() -> None:
+    plain = oxyz.read(MAD, 150)
+    r = oxyz.read(MAD, 150, record=Sample, units=ASE)
+    qt.assert_allclose(r.forces, Force.from_value(plain.columns["forces"], ASE))
+    qt.assert_allclose(r.positions, Length.from_value(plain.columns["pos"], ASE))
+    qt.assert_allclose(r.energy, Energy.from_value(plain.metadata["energy"], ASE))
+    lattice = np.asarray(plain.metadata["Lattice"]).reshape(3, 3)
+    qt.assert_allclose(r.cell, Length.from_value(lattice, ASE))
+    stress = np.asarray(plain.metadata["stress"]).reshape(3, 3, order="F")
+    assert r.stress is not None
+    qt.assert_allclose(r.stress, Pressure.from_value(stress, ASE))
+    assert type(r.energy.value) is float
+
+
+def test_no_system_field_keeps_the_file_unit(atomic_twin: Path) -> None:
+    r = oxyz.read(atomic_twin, 0, record=Loose, units="atomic")
+    assert r.forces.system is NoSystem
+    assert r.forces.unit is u.hartree_per_bohr
+    assert r.energy.unit is u.hartree
+    plain = oxyz.read(atomic_twin, 0)
+    np.testing.assert_array_equal(r.forces.magnitude(), plain.columns["forces"])
+    assert r.energy.magnitude() == plain.metadata["energy"]
+
+
+def test_zero_copy_paths() -> None:
+    f = oxyz.read(MAD, 0)
+    r = bind(Sample, units=ASE).cast_frame(f, owned=False)
+    assert isinstance(r, Sample)
+    assert np.shares_memory(r.forces.value, f.columns["forces"])
+    assert not r.forces.value.flags.writeable
+    assert oxyz.read(MAD, 0, record=MadSample).forces.value.flags.writeable
+    loose = bind(Loose, units=ASE).cast_frame(f, owned=False)
+    assert isinstance(loose, Loose)
+    assert np.shares_memory(loose.forces.magnitude(), f.columns["forces"])
+    assert not loose.forces.magnitude().flags.writeable
+
+
+def test_numbers_in_the_wanted_unit_take_the_trusted_wrap(
+    monkeypatch: pytest.MonkeyPatch, atomic_twin: Path
+) -> None:
+    # The typed constructor also keeps an array it need not scale, so only the
+    # constructor's cost, not memory, tells the paths apart.
+    class Fresh(Record):
+        forces: Column[Force[Array, ASE]] = Column(width=3)
+        energy: Meta[Energy[float]] = Meta()
+
+    calls: list[str] = []
+    from_value, from_magnitude = Force.from_value, Energy.from_magnitude
+
+    def counted_value(raw: Any, system: Any) -> Any:
+        calls.append("from_value")
+        return from_value(raw, system)
+
+    def counted_magnitude(raw: Any, unit: Any) -> Any:
+        if not (isinstance(raw, np.ndarray) and raw.ndim == 0):  # binding's probe
+            calls.append("from_magnitude")
+        return from_magnitude(raw, unit)
+
+    monkeypatch.setattr(Force, "from_value", counted_value)
+    monkeypatch.setattr(Energy, "from_magnitude", counted_magnitude)
+    oxyz.read(MAD, 0, record=Fresh, units=ASE)
+    oxyz.read(atomic_twin, 0, record=Fresh, units="atomic")
+    assert sorted(calls) == ["from_magnitude", "from_magnitude", "from_value"]
+
+
+def test_a_converted_field_never_shares_memory(atomic_twin: Path) -> None:
+    f = oxyz.read(atomic_twin, 0)
+    r = bind(Sample, units="atomic").cast_frame(f, owned=False)
+    assert isinstance(r, Sample)
+    assert not np.shares_memory(r.forces.value, f.columns["forces"])
+    assert not r.forces.value.flags.writeable
+    assert oxyz.read(
+        atomic_twin, 0, record=Sample, units="atomic"
+    ).forces.value.flags.writeable
+
+
+def test_one_record_two_files(atomic_twin: Path) -> None:
+    a = oxyz.read(MAD, slice(0, 20), record=Sample, units=ASE)
+    b = oxyz.read(atomic_twin, record=Sample, units="atomic")
+    for x, y in zip(a, b, strict=True):
+        qt.assert_allclose(x.forces, y.forces, rtol=1e-9)
+        qt.assert_allclose(x.positions, y.positions, rtol=1e-9)
+        qt.assert_allclose(x.energy, y.energy, rtol=1e-9)
+
+
+def _part(text: str, field: str) -> str:
+    found = re.search(rf"{field}=(\w+\([^)]*\))", text)
+    assert found is not None, text
+    return found[1]
+
+
+def test_converted_and_wrapped_fields_print_alike(atomic_twin: Path) -> None:
+    a = oxyz.read(MAD, 0, record=Sample, units=ASE)
+    b = oxyz.read(atomic_twin, 0, record=Sample, units="atomic")
+    assert _part(repr(a), "forces") == _part(repr(b), "forces")
+    assert _part(repr(a), "forces") == f"Force(float64[{a.n_atoms}, 3] eV/Å, ASE)"
+    assert _part(repr(a), "energy").startswith("Energy(-")
+    assert _part(repr(a), "energy").endswith(" eV, ASE)")
+    loose = repr(oxyz.read(atomic_twin, 0, record=Loose, units="atomic"))
+    assert _part(loose, "forces") == f"Force(float64[{a.n_atoms}, 3] Ha/a0)"
+    html = a._repr_html_()
+    assert "eV/Å" in html
+    assert "eV" in html.split("energy", 1)[1]
+
+
+def test_declaration_forms_give_identical_records(atomic_twin: Path) -> None:
+    class Field(Record):
+        energy: Meta[Energy[float, ASE]] = Meta(unit="hartree")
+
+    class Annotation(Record):
+        energy: Annotated[Meta[Energy[float, ASE]], Meta(), u.hartree]
+
+    class Plain(Record):
+        energy: Meta[Energy[float, ASE]] = Meta()
+
+    class Default(Plain, units="atomic"): ...
+
+    rule = SchemaSpec(
+        metadata=(MetadataRule("energy", Kind.REAL, quantity="Energy", unit="hartree"),)
+    )
+    read = [
+        oxyz.read(atomic_twin, record=Field),
+        oxyz.read(atomic_twin, record=Annotation),
+        oxyz.read(atomic_twin, record=Plain, schema=rule),
+        oxyz.read(atomic_twin, record=Plain, units="atomic"),
+        oxyz.read(atomic_twin, record=Default),
+    ]
+    energies = [[r.energy.value for r in records] for records in read]
+    assert all(found == energies[0] for found in energies)
+    expected = [
+        Energy[float, ASE](f.metadata["energy"], u.hartree, display=False).value
+        for f in oxyz.read(atomic_twin)
+    ]
+    assert energies[0] == expected
+    assert oxyz.read(MAD, record=Sample, units=ASE) == oxyz.read(
+        MAD, record=Sample, units="ase"
+    )
+
+
+class NoUnit(Record):
+    energy: Meta[Energy[float]] = Meta()
+
+
+class ElectronVolts(Record):
+    energy: Meta[Energy[float]] = Meta(unit="eV")
+
+
+class Stressed(Record):
+    stress: Matrix3[Pressure[Array] | None] = Matrix3()
+
+
+class WrongKind(Record):
+    forces: Column[Force[Array]] = Column(width=3, unit="eV")
+
+
+class Typo(Record):
+    energy: Meta[Energy[float]] = Meta(unit="hartre")
+
+
+class AseMolecule(Record, units="ase"):
+    energy: Meta[Energy[float]] = Meta()
+    subset: Meta[str] = Meta()
+
+
+class AtomicCrystal(Record, units="atomic"):
+    energy: Meta[Energy[float]] = Meta()
+    cell: Cell[Array] = Cell()
+
+
+def _energy_rule(**rule: Any) -> SchemaSpec:
+    return SchemaSpec(metadata=(MetadataRule("energy", Kind.REAL, **rule),))
+
+
+RESOLUTION_ERRORS = [
+    ("no-unit", NoUnit, {}, "energy", r"NoUnit\.energy: no unit"),
+    (
+        "field-and-rule-differ",
+        ElectronVolts,
+        {"schema": _energy_rule(quantity="Energy", unit="hartree")},
+        "energy",
+        r"ElectronVolts\.energy: .*'eV'.*'hartree'",
+    ),
+    (
+        "read-and-schema-differ",
+        NoUnit,
+        {"units": ASE, "schema": SchemaSpec(units="atomic")},
+        "energy",
+        r"NoUnit\.energy: .*ase.*atomic",
+    ),
+    (
+        "rule-names-another-kind",
+        Stressed,
+        {
+            "units": "ase",
+            "schema": SchemaSpec(
+                metadata=(
+                    MetadataRule(
+                        "stress", Kind.REAL, shape=(9,), quantity="EnergyDensity"
+                    ),
+                )
+            ),
+        },
+        "stress",
+        r"Stressed\.stress: .*EnergyDensity.*Pressure",
+    ),
+    ("wrong-kind", WrongKind, {}, "forces", r"WrongKind\.forces: Expected Force"),
+    ("unknown-unit", Typo, {}, "energy", r"Typo\.energy: .*'hartre'"),
+    (
+        "unknown-unit-in-rule",
+        NoUnit,
+        {"schema": _energy_rule(quantity="Energy", unit="hartre")},
+        "energy",
+        r"NoUnit\.energy: .*'hartre'",
+    ),
+    (
+        "members-differ",
+        AseMolecule | AtomicCrystal,
+        {},
+        "energy",
+        r"energy.*AseMolecule \(ase\).*AtomicCrystal \(atomic\)",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("record", "options", "name", "pattern"),
+    [pytest.param(*case, id=case_id) for case_id, *case in RESOLUTION_ERRORS],
+)
+def test_unit_resolution_errors(
+    tmp_path: Path,
+    record: Any,
+    options: dict[str, Any],
+    name: str,
+    pattern: str,
+) -> None:
+    with pytest.raises(SchemaError, match=pattern) as e:
+        oxyz.read(unparseable(tmp_path), record=record, **options)
+    assert (e.value.name, e.value.frame_index) == (name, None)
+
+
+def test_quantypes_refusal_is_kept_as_the_cause(tmp_path: Path) -> None:
+    with pytest.raises(SchemaError) as e:
+        oxyz.read(unparseable(tmp_path), record=WrongKind)
+    assert isinstance(e.value.__cause__, ValueError)
+    assert "Expected Force; received Energy" in str(e.value.__cause__)
+
+
+@pytest.mark.parametrize("units", ["ASE", "imperial", u.hartree, NoSystem])
+def test_unknown_read_units_raise_before_reading(tmp_path: Path, units: Any) -> None:
+    error = ValueError if isinstance(units, str) else TypeError
+    with pytest.raises(error, match="units"):
+        oxyz.read(unparseable(tmp_path), record=Sample, units=units)
+
+
+def test_class_default_is_overridden_by_the_read_and_the_schema(
+    atomic_twin: Path,
+) -> None:
+    expected = oxyz.read(MAD, slice(0, 20), record=MadSample)
+    by_read = oxyz.read(atomic_twin, record=MadSample, units="atomic")
+    by_schema = oxyz.read(
+        atomic_twin, record=MadSample, schema=SchemaSpec(units="atomic")
+    )
+    agreeing = oxyz.read(
+        atomic_twin,
+        record=MadSample,
+        units="atomic",
+        schema=SchemaSpec(units="atomic"),
+    )
+    for records in (by_read, by_schema, agreeing):
+        for x, y in zip(expected, records, strict=True):
+            qt.assert_allclose(x.forces, y.forces, rtol=1e-9)
+            qt.assert_allclose(x.energy, y.energy, rtol=1e-9)
+
+
+def test_field_unit_overrides_every_system() -> None:
+    class Hartree(Sample, units="atomic"):
+        energy: Meta[Energy[float, ASE]] = Meta(unit="hartree")
+
+    plain = oxyz.read(MAD, 0)
+    rule = _energy_rule(quantity="Energy", unit="hartree")
+    for r in (
+        oxyz.read(MAD, 0, record=Sample, units=ASE, schema=rule),
+        oxyz.read(MAD, 0, record=MadSample, schema=rule),
+        oxyz.read(MAD, 0, record=Hartree, units=ASE),
+    ):
+        raw = plain.metadata["energy"]
+        assert r.energy.value == Energy[float, ASE](raw, u.hartree, display=False).value
+        np.testing.assert_array_equal(r.forces.value, plain.columns["forces"])
+
+
+def test_agreeing_sources_are_not_an_error() -> None:
+    class Volts(Record):
+        energy: Meta[Energy[float, ASE]] = Meta(unit="eV")
+
+    class Tagged(Record):
+        energy: Annotated[Meta[Energy[float, ASE]], Meta(), u.electron_volt]
+
+    raw = oxyz.read(MAD, 0).metadata["energy"]
+    rule = _energy_rule(quantity="Energy", unit="electron_volt")
+    for r in (
+        oxyz.read(MAD, 0, record=Volts, units="ase"),
+        oxyz.read(MAD, 0, record=Volts, schema=rule),
+        oxyz.read(MAD, 0, record=Tagged, schema=rule),
+        oxyz.read(MAD, 0, record=Tagged, units="atomic", schema=rule),
+    ):
+        assert r.energy.value == raw
+
+
+def test_units_without_a_record_raise() -> None:
+    with pytest.raises(ValueError, match="record="):
+        oxyz.read(MAD, 0, units="ase")  # ty: ignore[no-matching-overload]
+    with pytest.raises(ValueError, match="record="):
+        oxyz.iread(MAD, units="ase")  # ty: ignore[invalid-argument-type]
+    with pytest.raises(ValueError, match="record="):
+        oxyz.read_batch(MAD, units="ase")  # ty: ignore[invalid-argument-type]
+    with pytest.raises(ValueError, match="record="):
+        oxyz.iread_batch(MAD, frames_per_batch=2, units="ase")  # ty: ignore[invalid-argument-type]
+
+
+def test_bindings_are_cached_per_units() -> None:
+    ase = bind(Sample, units="ase")
+    assert ase is bind(Sample, units="ase")
+    assert ase is not bind(Sample, units="atomic")
+    assert bind(Sample, units="atomic").cast_frame(
+        oxyz.read(MAD, 0), owned=True
+    ) != ase.cast_frame(oxyz.read(MAD, 0), owned=True)
+
+
+def test_plain_fields_ignore_schema_and_read_units() -> None:
+    class Plain(Record):
+        energy: Meta[float] = Meta()
+
+    spec = SchemaSpec(
+        units="ase",
+        metadata=(
+            MetadataRule("energy", Kind.REAL, quantity="Energy", unit="hartree"),
+        ),
+    )
+    raw = oxyz.read(MAD, 0).metadata["energy"]
+    assert oxyz.read(MAD, 0, record=Plain, schema=spec).energy == raw
+    assert oxyz.read(MAD, 0, record=Plain, units="atomic").energy == raw
+    assert isinstance(oxyz.read(MAD, 0, record=Plain, units=ASE).energy, float)
+
+
+def test_integer_values_are_promoted_then_wrapped() -> None:
+    class C(Record):
+        cell: Cell[Length[Array, ASE]] = Cell()
+
+    class S(Record, strict=True):
+        cell: Cell[Length[Array, ASE]] = Cell()
+
+    mace = DATA / "mace_ref_energy_forces_stress.xyz"
+    r = oxyz.read(mace, 0, record=C, units=ASE)
+    assert r.cell.value.dtype == np.float64
+    assert r.cell.value[0, 0] == 5.0
+    converted = oxyz.read(mace, 0, record=C, units="atomic")
+    assert converted.cell.value[0, 0] == pytest.approx(
+        5.0 * u.bohr.scale / u.angstrom.scale
+    )
+    with pytest.raises(SchemaError) as e:
+        oxyz.read(mace, 0, record=S, units=ASE)
+    assert (e.value.frame_index, e.value.name) == (0, "Lattice")
+
+
+def test_offset_units_take_the_constructor_path(tmp_path: Path) -> None:
+    class T(Record):
+        t: Meta[Temperature[float]] = Meta("T", unit="degC")
+
+    path = tmp_path / "t.xyz"
+    path.write_text("1\nProperties=species:S:1:pos:R:3 T=25.0\nH 0 0 0\n")
+    r = oxyz.read(path, 0, record=T)
+    assert r.t == Temperature[float](25.0, u.celsius)
+    assert r.t.unit is u.celsius
+    assert r.t.magnitude() == 25.0
+    assert oxyz.read(path, 0, record=T) == r
+
+
+def test_init_checks_kind_system_and_storage() -> None:
+    forces = np.zeros((2, 3))
+
+    def build(**changes: Any) -> Sample:
+        values: dict[str, Any] = {
+            "n_atoms": 2,
+            "species": ["H", "H"],
+            "positions": Length.from_value(np.zeros((2, 3)), ASE),
+            "forces": Force.from_value(forces, ASE),
+            "energy": Energy.from_value(-1.0, ASE),
+            "cell": Length.from_value(np.zeros((3, 3)), ASE),
+            "stress": None,
+        }
+        return Sample(**(values | changes))
+
+    assert build().forces.value is forces
+    with pytest.raises(TypeError, match=r"^Sample\.forces: expected Force, got Energy"):
+        build(forces=Energy.from_value(forces, ASE))
+    with pytest.raises(
+        TypeError, match=r"^Sample\.forces: expected system ASE, got Atomic"
+    ):
+        build(forces=Force.from_value(forces, Atomic))
+    with pytest.raises(
+        TypeError, match=r"^Sample\.forces: expected system ASE, got NoSystem"
+    ):
+        build(forces=Force.from_magnitude(forces, u.eV_per_angstrom))
+    with pytest.raises(TypeError, match=r"^Sample\.forces: expected dtype float64"):
+        build(forces=Force.from_value(forces.astype(np.float32), ASE))
+    with pytest.raises(ValueError, match=r"^Sample\.forces: expected shape \(n, 3\)"):
+        build(forces=Force.from_value(np.zeros((2, 2)), ASE))
+    with pytest.raises(
+        TypeError, match=r"^Sample\.forces: expected Force, got ndarray"
+    ):
+        build(forces=forces)
+    with pytest.raises(TypeError, match=r"^Sample\.energy: expected float"):
+        build(energy=Energy.from_value(np.array([1.0]), ASE))
+    loose = Loose(
+        n_atoms=2,
+        forces=Force.from_magnitude(forces, u.hartree_per_bohr),
+        energy=Energy.from_magnitude(1.0, u.hartree),
+    )
+    assert loose.forces.unit is u.hartree_per_bohr
+    with pytest.raises(TypeError, match=r"^Loose\.forces: expected system NoSystem"):
+        Loose(
+            n_atoms=2,
+            forces=Force.from_value(forces, ASE),  # ty: ignore[invalid-argument-type]
+            energy=loose.energy,
+        )
+
+
+def test_equality_of_quantity_records() -> None:
+    a = oxyz.read(MAD, 0, record=Sample, units=ASE)
+    assert a == oxyz.read(MAD, 0, record=Sample, units=ASE)
+    nan = np.full((1, 3), np.nan)
+
+    def loose(forces: Any, energy: Any) -> Loose:
+        return Loose(n_atoms=1, forces=forces, energy=energy)
+
+    e = Energy.from_magnitude(1.0, u.hartree)
+    assert loose(Force.from_magnitude(nan, u.hartree_per_bohr), e) == loose(
+        Force.from_magnitude(nan.copy(), u.hartree_per_bohr), e
+    )
+    f = Force.from_magnitude(np.ones((1, 3)), u.hartree_per_bohr)
+    assert loose(f, e) != loose(f, Energy.from_magnitude(1.0, u.electron_volt))
+    assert loose(f, e) != loose(f, Energy.from_magnitude(2.0, u.hartree))
+    fields = fields_of(Sample)
+    assert not fields["energy"].equal(
+        Energy.from_value(1.0, ASE), Energy.from_value(1.0, Atomic)
+    )
+    assert not fields["energy"].equal(
+        Energy.from_value(1.0, ASE), Energy.from_magnitude(1.0, u.electron_volt)
+    )
+    assert not fields["energy"].equal(
+        Energy.from_value(1.0, ASE), Force.from_value(1.0, ASE)
+    )
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="quantype 0.5.0 unpickles a Unit with a new kind, which no longer "
+    "matches its quantity class",
+)
+def test_quantity_records_survive_pickling() -> None:
+    a = oxyz.read(MAD, 150, record=Sample, units=ASE)
+    b = pickle.loads(pickle.dumps(a))
+    assert b.forces.system is ASE
+    assert b == a
+
+
+def test_optional_quantity_is_none_where_absent() -> None:
+    recs = oxyz.read(MAD, record=MadSample)
+    assert [r.stress is None for r in recs] == [
+        "stress" not in f.metadata for f in oxyz.read(MAD)
+    ]
+    assert all(r.cell.value.shape == (3, 3) for r in recs)
+    assert not recs[0].cell.value.any()
+
+
+def test_batch_rows_are_the_frame_records() -> None:
+    batch = oxyz.read_batch(MAD, record=oxyz.RecordBatch[MadSample])
+    records = oxyz.read(MAD, record=MadSample)
+    assert batch["energy"].system is ASE
+    assert type(batch[0].energy.value) is float
+    assert list(batch) == records

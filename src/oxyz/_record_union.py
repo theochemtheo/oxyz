@@ -23,6 +23,8 @@ from oxyz._record import FieldSpec, Record
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from quantype.systems import UnitSystem
+
     from oxyz._record_fields import FieldType
 
 type Key = tuple[Literal["column", "metadata"], str]
@@ -76,10 +78,12 @@ class UnionPlan:
     `matching` holds the keys that tell members apart: every key that is not
     required by all members or filled by all. A member's required matching
     keys are those it declares as neither `X | None` nor with a `fill=`.
+    `units` holds each member's class default unit system.
     """
 
     members: tuple[type[Record], ...]
     strict: bool
+    units: tuple[str | type[UnitSystem] | None, ...]
     fields: tuple[_Field, ...]
     member_fields: tuple[tuple[str, ...], ...]
     names: Mapping[Key, str] = field(compare=False)
@@ -179,6 +183,7 @@ def union_plan(members: tuple[type[Record], ...]) -> UnionPlan:
     return UnionPlan(
         members=members,
         strict=members[0].__record_strict__,
+        units=tuple(member.__record_units__ for member in members),
         fields=fields,
         member_fields=member_fields,
         names=names,
