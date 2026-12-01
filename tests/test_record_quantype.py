@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import dataclasses
+import importlib
 import pickle
 import re
+import sys
+import types
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -369,6 +372,20 @@ def test_unsupported_quantype_version_gives_the_install_hint(version: str) -> No
 @pytest.mark.parametrize("version", ["0.6.0", "0.6.12", "0.6.1rc1"])
 def test_supported_quantype_versions_pass(version: str) -> None:
     _record_quantype._check_version(version)
+
+
+def test_a_quantype_too_old_to_import_from_gives_the_install_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    old = types.ModuleType("quantype")
+    old.__dict__.update(__version__="0.4.0", Unit=Unit)
+    systems = types.ModuleType("quantype.systems")
+    systems.__dict__.update(NoSystem=NoSystem, UnitSystem=UnitSystem)
+    monkeypatch.setitem(sys.modules, "quantype", old)
+    monkeypatch.setitem(sys.modules, "quantype.systems", systems)
+    monkeypatch.delitem(sys.modules, "oxyz._record_quantype")
+    with pytest.raises(ImportError, match=r"found 0\.4\.0; install oxyz\[quantype\]"):
+        importlib.import_module("oxyz._record_quantype")
 
 
 def _in_atomic(value: Any, kind: Any) -> Any:

@@ -10,37 +10,6 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeGuard, cast
 import numpy as np
 import numpy.typing as npt
 import quantype
-from quantype import Unit
-from quantype.catalogue import builtin_catalogue
-from quantype.systems import NoSystem, UnitSystem, system_named
-from quantype.typing import quantity_type
-
-from oxyz import _summary
-from oxyz._project import _fill_matches_kind
-from oxyz._record import system_label
-from oxyz._record_fields import (
-    FieldType,
-    _allowed_forms,
-    _bare,
-    _describe,
-    _strip_none,
-    _unsupported,
-)
-from oxyz._schema import Kind
-from oxyz._schema_match import SchemaError
-from oxyz._schema_spec import UNIT_SYSTEMS
-
-if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
-
-    from quantype import Quantity
-    from quantype.systems import AnySystem
-
-    from oxyz._record import FieldSpec, Fill
-    from oxyz._schema_spec import ColumnRule, MetadataRule, SchemaSpec
-
-    type _Fields = tuple[tuple[str, FieldType, FieldSpec[Any]], ...]
-    type _Cast = Callable[[Any, bool], Quantity[Any, Any, Any]]
 
 _MIN = (0, 6)
 _BELOW = (0, 7)
@@ -56,7 +25,40 @@ def _check_version(version: str) -> None:
         )
 
 
+# Before quantype's other imports, which an older release may lack.
 _check_version(getattr(quantype, "__version__", "unknown"))
+
+from quantype import Unit  # noqa: E402
+from quantype.catalogue import builtin_catalogue  # noqa: E402
+from quantype.systems import NoSystem, UnitSystem, system_named  # noqa: E402
+from quantype.typing import quantity_type  # noqa: E402
+
+from oxyz import _summary  # noqa: E402
+from oxyz._project import _fill_matches_kind  # noqa: E402
+from oxyz._record import system_label  # noqa: E402
+from oxyz._record_fields import (  # noqa: E402
+    FieldType,
+    _allowed_forms,
+    _bare,
+    _describe,
+    _strip_none,
+    _unsupported,
+)
+from oxyz._schema import Kind  # noqa: E402
+from oxyz._schema_match import SchemaError  # noqa: E402
+from oxyz._schema_spec import UNIT_SYSTEMS  # noqa: E402
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from quantype import Quantity
+    from quantype.systems import AnySystem
+
+    from oxyz._record import FieldSpec, Fill
+    from oxyz._schema_spec import ColumnRule, MetadataRule, SchemaSpec
+
+    type _Fields = tuple[tuple[str, FieldType, FieldSpec[Any]], ...]
+    type _Cast = Callable[[Any, bool], Quantity[Any, Any, Any]]
 
 
 @dataclass(frozen=True)
