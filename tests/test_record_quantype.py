@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -10,7 +9,6 @@ import pytest
 
 pytest.importorskip("quantype")
 
-import quantype
 from quantype import (
     Energy,
     Force,
@@ -136,7 +134,7 @@ def test_class_units_are_validated_and_inherited() -> None:
         class Bad(Record, units="imperial"): ...
 
 
-@pytest.mark.parametrize("units", ["ASE", NoSystem, Energy, 1])
+@pytest.mark.parametrize("units", ["ASE", NoSystem, UnitSystem, Energy, 1])
 def test_class_units_reject_what_is_not_a_system(units: object) -> None:
     error = ValueError if isinstance(units, str) else TypeError
     with pytest.raises(error, match=r"^Bad: units"):
@@ -235,6 +233,7 @@ DEFINITION_ERRORS = [
         "not a named kind",
     ),
     ("not-a-quantity", "e: Meta[Unit] = Meta()", "e", "not a quantity type"),
+    ("unit-type", "e: Meta[Energy[float]] = Meta(unit=3)", "e", "unit 3 is not"),
     ("fill", 'e: Meta[Energy[float]] = Meta(fill="x")', "e", "fill 'x'"),
 ]
 
@@ -316,18 +315,23 @@ def test_resolve_unit_and_system() -> None:
         resolve_system("ASE")
     with pytest.raises(TypeError):
         resolve_system(NoSystem)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(TypeError):
+        resolve_system(UnitSystem)
+    with pytest.raises(TypeError, match="unit 3 is not"):
+        resolve_unit(3, Energy)  # ty: ignore[invalid-argument-type]
     with pytest.raises(ValueError, match="mine"):
         system_name(MySystem)
 
 
-def test_unsupported_quantype_version_gives_the_install_hint(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(quantype, "__version__", "0.4.0", raising=False)
+@pytest.mark.parametrize("version", ["0.4.0", "0.6.0", "1.0", "unknown"])
+def test_unsupported_quantype_version_gives_the_install_hint(version: str) -> None:
     with pytest.raises(
-        ImportError, match=r"quantype>=0\.5,<0\.6 .*found 0\.4\.0.*oxyz\[quantype\]"
+        ImportError,
+        match=rf"quantype>=0\.5,<0\.6 .*found {version}; install oxyz\[quantype\]",
     ):
-        importlib.reload(_record_quantype)
-    monkeypatch.setattr(quantype, "__version__", "0.6.0")
-    with pytest.raises(ImportError, match=r"found 0\.6\.0"):
-        importlib.reload(_record_quantype)
+        _record_quantype._check_version(version)
+
+
+@pytest.mark.parametrize("version", ["0.5.0", "0.5.12", "0.5.1rc1"])
+def test_supported_quantype_versions_pass(version: str) -> None:
+    _record_quantype._check_version(version)

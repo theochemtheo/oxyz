@@ -39,8 +39,9 @@ _BELOW = (0, 6)
 def _check_version(version: str) -> None:
     found = re.match(r"(\d+)\.(\d+)", version)
     if found is None or not _MIN <= (int(found[1]), int(found[2])) < _BELOW:
+        supported = f">={'.'.join(map(str, _MIN))},<{'.'.join(map(str, _BELOW))}"
         raise ImportError(
-            f"oxyz needs quantype>=0.5,<0.6 for quantity fields, found {version}; "
+            f"oxyz needs quantype{supported} for quantity fields, found {version}; "
             f"install oxyz[quantype]"
         )
 
@@ -127,6 +128,8 @@ def quantity_field(
     form = _describe(_bare(found.storage))
     if form is None or form[0] != Kind.REAL or form not in _allowed_forms(spec):
         raise _unsupported(value_type, spec)
+    if spec.unit is not None and not isinstance(spec.unit, (str, Unit)):
+        raise _not_a_unit(spec.unit)
     if spec.fill is not None and not _fill_matches_kind(spec.fill, Kind.REAL):
         raise TypeError(
             f"fill {spec.fill!r} is not a valid {Kind.REAL} value for {value_type!r}"
@@ -150,10 +153,12 @@ def resolve_unit(
     """Return the unit of `quantity`'s kind that `name_or_unit` names or is.
 
     Raises `ValueError` for a unit of another kind or a name quantype cannot
-    resolve for the kind.
+    resolve for the kind, and `TypeError` for anything but a name or a `Unit`.
     """
     if isinstance(name_or_unit, str):
         return quantity.unit_named(name_or_unit)
+    if not isinstance(name_or_unit, Unit):
+        raise _not_a_unit(name_or_unit)
     if name_or_unit.kind != quantity.kind:
         raise ValueError(
             f"Expected {quantity.kind}; received {name_or_unit.kind} "
@@ -166,7 +171,7 @@ def resolve_system(name_or_class: str | type[UnitSystem]) -> type[UnitSystem]:
     """Return the unit system a built-in system's name names, or the class given.
 
     Raises `ValueError` for a name not in `UNIT_SYSTEMS`, case-sensitively, and
-    `TypeError` for anything but a name or a `UnitSystem` class.
+    `TypeError` for anything but a name or a `UnitSystem` subclass.
     """
     if isinstance(name_or_class, str):
         if name_or_class not in UNIT_SYSTEMS:
@@ -175,12 +180,20 @@ def resolve_system(name_or_class: str | type[UnitSystem]) -> type[UnitSystem]:
                 f"{', '.join(UNIT_SYSTEMS)}"
             )
         return system_named(name_or_class)
-    if isinstance(name_or_class, type) and issubclass(name_or_class, UnitSystem):
+    if (
+        isinstance(name_or_class, type)
+        and issubclass(name_or_class, UnitSystem)
+        and name_or_class is not UnitSystem
+    ):
         return name_or_class
     raise TypeError(
         f"a unit system is a built-in system's name or a UnitSystem class, "
         f"got {name_or_class!r}"
     )
+
+
+def _not_a_unit(unit: object) -> TypeError:
+    return TypeError(f"unit {unit!r} is not a unit name or a quantype Unit")
 
 
 def system_name(system: type[UnitSystem]) -> str:

@@ -87,8 +87,8 @@ class FieldSpec[T]:
     owner : type or None
         The class that declares the field, once bound.
     unit : str, quantype.Unit or None
-        The unit a quantity field's values are stored in in the file, as
-        given to the specifier or in `Annotated`.
+        The unit of a quantity field's values in the file, as given to
+        the specifier or in `Annotated`.
     """
 
     __slots__ = ("fill", "key", "name", "owner", "shape", "unit", "width")
@@ -157,7 +157,7 @@ class Column[T](FieldSpec[T]):
         For an `X | None` field, used only in batches; an individual record
         gets `None`.
     unit : str or quantype.Unit, optional
-        For a quantity field, the unit its values are stored in in the file:
+        For a quantity field, the unit of its values in the file:
         a `Unit`, or a name or symbol quantype resolves for the field's kind
         (`"hartree"`, `"Ha/a0"`). Overrides any unit system.
     """
@@ -195,7 +195,7 @@ class Meta[T](FieldSpec[T]):
         For an `X | None` field, used only in batches; an individual record
         gets `None`.
     unit : str or quantype.Unit, optional
-        For a quantity field, the unit its values are stored in in the file:
+        For a quantity field, the unit of its values in the file:
         a `Unit`, or a name or symbol quantype resolves for the field's kind
         (`"hartree"`, `"Ha/a0"`). Overrides any unit system.
     """
@@ -229,7 +229,7 @@ class Cell[T](FieldSpec[T]):
         For an optional field, used only in batches; an individual record
         gets `None`.
     unit : str or quantype.Unit, optional
-        For a quantity field, the unit its values are stored in in the file:
+        For a quantity field, the unit of its values in the file:
         a `Unit`, or a name or symbol quantype resolves for the field's kind
         (`"hartree"`, `"Ha/a0"`). Overrides any unit system.
     """
@@ -263,7 +263,7 @@ class Matrix3[T](FieldSpec[T]):
         For an optional field, used only in batches; an individual record
         gets `None`.
     unit : str or quantype.Unit, optional
-        For a quantity field, the unit its values are stored in in the file:
+        For a quantity field, the unit of its values in the file:
         a `Unit`, or a name or symbol quantype resolves for the field's kind
         (`"hartree"`, `"Ha/a0"`). Overrides any unit system.
     """
@@ -451,12 +451,15 @@ def _specifier(
 
 def _is_unit(item: object) -> TypeGuard[Unit[Any]]:
     """Whether `item` is a quantype `Unit`, without importing quantype."""
+    from oxyz._record_fields import in_quantype
+
     kind = type(item)
-    return kind.__name__ == "Unit" and kind.__module__.startswith("quantype")
+    return kind.__name__ == "Unit" and in_quantype(kind.__module__)
 
 
 def _check_units(name: str, units: object) -> None:
     """Check a class's `units=` without importing quantype."""
+    from oxyz._record_fields import in_quantype
     from oxyz._schema_spec import UNIT_SYSTEMS
 
     if isinstance(units, str):
@@ -468,13 +471,13 @@ def _check_units(name: str, units: object) -> None:
     elif not (
         isinstance(units, type)
         and any(
-            base.__name__ == "UnitSystem" and base.__module__.startswith("quantype")
-            for base in units.__mro__
+            base.__name__ == "UnitSystem" and in_quantype(base.__module__)
+            for base in units.__mro__[1:]
         )
     ):
         raise TypeError(
             f"{name}: units must be a built-in unit system's name or a quantype "
-            f"UnitSystem class, got {units!r}"
+            f"UnitSystem subclass, got {units!r}"
         )
 
 
@@ -599,17 +602,17 @@ class Record(metaclass=RecordMeta):
     Raises
     ------
     TypeError
-        At class definition, naming the field: an unsupported annotation,
-        a specifier whose class differs from the annotation's, no
-        specifier or two, a width, shape or fill inconsistent with the
-        annotation, a unit on a field that is not a quantity, two units
-        on one field (`unit=` and `Annotated`, or two in `Annotated`), two
-        fields with one key on one axis, a key that a `SchemaSpec` would
-        read as a pattern (`*`, `?`, `[` or a `re:` prefix), a reserved
-        field name or one starting with an underscore, or a specifier with
-        no annotation. A `units` that is neither a string nor a
-        `UnitSystem` class. From `__init__`, naming the field: a wrong
-        type or dtype.
+        At class definition: a `units` that is neither a string nor a
+        `UnitSystem` subclass, and, naming the field, an unsupported
+        annotation, a specifier whose class differs from the annotation's,
+        no specifier or two, a width, shape or fill inconsistent with the
+        annotation, a unit on a field that is not a quantity, a unit that
+        is neither a name nor a `Unit`, two units on one field (`unit=`
+        and `Annotated`, or two in `Annotated`), two fields with one key on
+        one axis, a key that a `SchemaSpec` would read as a pattern (`*`,
+        `?`, `[` or a `re:` prefix), a reserved field name or one starting
+        with an underscore, or a specifier with no annotation. From
+        `__init__`, naming the field: a wrong type or dtype.
     ValueError
         At class definition, a `units` name that is not a built-in
         system's. From `__init__`, naming the field: a wrong width, shape

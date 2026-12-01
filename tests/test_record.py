@@ -289,6 +289,41 @@ def test_class_units_on_a_plain_record_are_validated_only():
         type("U", (Record,), {}, units=int)
 
 
+class _LookalikeUnit:
+    """A class named like quantype's `Unit`, from a package that is not quantype."""
+
+    __module__ = "quantype_ext"
+
+
+_LookalikeUnit.__name__ = "Unit"
+
+
+class _LookalikeSystemBase:
+    __module__ = "quantypes.systems"
+
+
+_LookalikeSystemBase.__name__ = "UnitSystem"
+
+
+class _LookalikeSystem(_LookalikeSystemBase):
+    pass
+
+
+class _LookalikeValue:
+    __module__ = "quantypes"
+
+
+def test_only_quantypes_own_modules_count_as_quantype():
+    class S(Record):
+        e: Annotated[Meta[float], Meta(), _LookalikeUnit()]
+
+    assert S.e.unit is None
+    with pytest.raises(TypeError, match=r"^U: units must be"):
+        type("U", (Record,), {}, units=_LookalikeSystem)
+    with pytest.raises(TypeError, match=r"^Bad\.e: .*not a supported field type"):
+        define("e: Meta[_LookalikeValue] = Meta()")
+
+
 def test_unknown_class_keyword_is_rejected():
     with pytest.raises(TypeError, match="takes no keyword arguments"):
         type("X", (Record,), {}, extra="forbid")
