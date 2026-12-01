@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -406,6 +407,15 @@ def test_unit_needs_a_quantity() -> None:
         ColumnRule("forces", Kind.REAL, unit="eV/A")
 
 
+def test_quantity_and_unit_must_be_names() -> None:
+    with pytest.raises(
+        ValueError, match=r"rule 'energy' declares quantity \['Energy'\]"
+    ):
+        SchemaSpec.from_yaml("metadata:\n  energy: {kind: R, quantity: [Energy]}\n")
+    with pytest.raises(ValueError, match=r"rule 'forces' declares unit 1\.0"):
+        ColumnRule("forces", Kind.REAL, quantity="Force", unit=1.0)  # ty: ignore[invalid-argument-type]
+
+
 def test_unknown_unit_system_lists_the_names() -> None:
     with pytest.raises(ValueError, match="atomistic"):
         SchemaSpec(units="imperial")
@@ -436,9 +446,7 @@ def test_pattern_rules_carry_quantity_through_rule_for_and_freeze(
     assert (meta.quantity, meta.unit) == ("Energy", None)
     frozen = spec.freeze(f)
     assert frozen.units == "ase"
-    assert {
-        (r.name, r.quantity, r.unit) for r in frozen.columns if r.name != "pos"
-    } >= {
+    assert {(r.name, r.quantity, r.unit) for r in frozen.columns} == {
         ("d_0", "Force", "eV/A"),
         ("d_1", "Force", "eV/A"),
     }
@@ -464,3 +472,25 @@ def test_repr_and_html_show_units() -> None:
     assert "<th>unit</th>" in html
     assert "Force" in html
     assert "hartree" in html
+
+
+@pytest.mark.parametrize("axis", ["column", "metadata"])
+def test_freeze_of_a_quantity_pattern_onto_a_non_real_field_names_the_pattern(
+    tmp_path: Path, axis: str
+) -> None:
+    from oxyz import SchemaError
+
+    f = tmp_path / "q.xyz"
+    f.write_text("1\nProperties=species:S:1:pos:R:3:d_0:I:1 e_0=1\nH 0 0 0 1\n")
+    if axis == "column":
+        spec = SchemaSpec(columns=(ColumnRule("d_*", Kind.REAL, quantity="Force"),))
+        name, pattern = "d_0", "d_*"
+    else:
+        spec = SchemaSpec(metadata=(MetadataRule("e_*", Kind.REAL, quantity="Energy"),))
+        name, pattern = "e_0", "e_*"
+    with pytest.raises(
+        SchemaError,
+        match="^" + re.escape(f"{axis} '{name}' (matched by pattern '{pattern}')"),
+    ) as e:
+        spec.freeze(f)
+    assert e.value.name == name

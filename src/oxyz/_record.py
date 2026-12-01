@@ -491,6 +491,31 @@ def check_units(units: object) -> str | None:
     return name if in_quantype(units.__module__) and name in UNIT_SYSTEMS else None
 
 
+def system_label(units: str | type[UnitSystem]) -> str:
+    """Return how errors name checked `units`: a built-in by name, else its class."""
+    if isinstance(units, str):
+        return units
+    return check_units(units) or units.__name__
+
+
+def check_file_units(
+    units: str | type[UnitSystem] | None, schema: SchemaSpec | None
+) -> None:
+    """Raise `SchemaError` if a read's checked `units` and `schema.units` disagree.
+
+    A custom system never agrees with a schema, which can name only a
+    built-in one. quantype is not imported.
+    """
+    from oxyz._schema_match import SchemaError
+
+    named = None if schema is None else schema.units
+    if units is not None and named is not None and check_units(units) != named:
+        raise SchemaError(
+            f"units={system_label(units)!r} on the read and units: {named!r} "
+            "in the schema disagree"
+        )
+
+
 def system_key(
     units: str | type[UnitSystem] | None,
 ) -> str | type[UnitSystem] | None:
@@ -899,8 +924,8 @@ def described_spec(
     written = None if units is None else check_units(units)
     if units is not None and written is None:
         raise ValueError(
-            f"unit system {getattr(units, 'name', units)!r} is not built in, so a "
-            "schema cannot name it"
+            f"unit system {system_label(units)!r} is not built in, so a schema "
+            "cannot name it"
         )
     spec = dataclasses.replace(spec_of(fields, union), units=written)
     if any(field.has_unit for _, field, _ in fields):

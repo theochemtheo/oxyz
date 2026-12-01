@@ -1569,7 +1569,7 @@ dev = [
     { name = "prek", specifier = ">=0.4.11" },
     { name = "pytest", specifier = ">=9.0.3" },
     { name = "pytest-cov", specifier = ">=6" },
-    { name = "quantype", specifier = ">=0.5" },
+    { name = "quantype", specifier = ">=0.5,<0.6" },
     { name = "ruff", specifier = ">=0.17.6" },
     { name = "rumdl", specifier = ">=0.2.45" },
     { name = "seaborn", specifier = ">=0.13.2" },

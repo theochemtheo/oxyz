@@ -96,6 +96,9 @@ def _freeze_columns(
                     fill=rule.fill,
                     axis="column",
                 )
+            _check_freezable_quantity(
+                name, rule.name, kind, rule.quantity, axis="column"
+            )
             out.append(
                 ColumnRule(
                     name=name,
@@ -124,6 +127,19 @@ def _check_freezable_optional(
             f"some frames and is a {KIND_TO_LETTER[kind]} field with no natural "
             f"null; give the pattern rule a 'fill' so the frozen schema can "
             f"project it"
+        )
+
+
+def _check_freezable_quantity(
+    name: str, pattern: str, kind: Kind, quantity: str | None, *, axis: str
+) -> None:
+    """Refuse to freeze a pattern's quantity onto a field that is not REAL."""
+    if quantity is not None and kind is not Kind.REAL:
+        raise SchemaError(
+            f"{axis} {name!r} (matched by pattern {pattern!r}) is a "
+            f"{KIND_TO_LETTER[kind]} field, but the pattern declares quantity "
+            f"{quantity!r}, which only a REAL field can hold",
+            name=name,
         )
 
 
@@ -161,6 +177,9 @@ def _freeze_metadata(
                     fill=rule.fill,
                     axis="metadata",
                 )
+            _check_freezable_quantity(
+                key, rule.key, kind, rule.quantity, axis="metadata"
+            )
             out.append(
                 MetadataRule(
                     key=key,

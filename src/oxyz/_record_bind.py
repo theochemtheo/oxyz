@@ -22,7 +22,7 @@ import numpy as np
 
 from oxyz._frames import Frame
 from oxyz._project import enforce_projection, mismatched
-from oxyz._record import Record, check_units, spec_of
+from oxyz._record import Record, check_file_units, check_units, spec_of
 from oxyz._record_batch import RecordBatch, batch_class
 from oxyz._record_union import members_of, union_plan
 from oxyz._schema import KIND_TO_LETTER, Kind, column_sig, metadata_sig
@@ -269,9 +269,9 @@ def bind(
     Raises `TypeError` for any other `target`, naming the form to use, or
     for a union `union_plan` rejects; `ValueError` or `TypeError` for
     `units` that do not name a unit system; and `SchemaError` where
-    `schema` disagrees with one of the fields, its frame rule requires
-    `Lattice` and no field reads that key, or a quantity field's unit
-    cannot be resolved.
+    `units` and `schema.units` disagree, `schema` disagrees with one of the
+    fields, its frame rule requires `Lattice` and no field reads that key,
+    or a quantity field's unit cannot be resolved.
     """
     if units is not None:
         check_units(units)
@@ -291,6 +291,7 @@ def bind(
         target = _members(target)
     if schema is not None and not isinstance(schema, SchemaSpec):
         schema = SchemaSpec.from_file(schema)
+    check_file_units(units, schema)
     if schema is not None and not _hashable(schema):
         # A spec built with lists reads like one built with tuples; it skips the cache.
         return _bind.__wrapped__(target, schema, units)

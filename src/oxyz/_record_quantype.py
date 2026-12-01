@@ -12,11 +12,12 @@ import numpy.typing as npt
 import quantype
 from quantype import Unit
 from quantype.catalogue import builtin_catalogue
-from quantype.systems import BUILTIN_SYSTEMS, NoSystem, UnitSystem, system_named
+from quantype.systems import NoSystem, UnitSystem, system_named
 from quantype.typing import quantity_type
 
 from oxyz import _summary
 from oxyz._project import _fill_matches_kind
+from oxyz._record import system_label
 from oxyz._record_fields import (
     FieldType,
     _allowed_forms,
@@ -323,15 +324,6 @@ def _not_a_unit(unit: object) -> TypeError:
     return TypeError(f"unit {unit!r} is not a unit name or a quantype Unit")
 
 
-def system_name(system: type[UnitSystem]) -> str:
-    """Return a built-in system's name; raise `ValueError` for any other system."""
-    if system not in BUILTIN_SYSTEMS:
-        raise ValueError(
-            f"unit system {system.name!r} is not built in, so a schema cannot name it"
-        )
-    return system.name
-
-
 def resolve_fields(
     fields: _Fields,
     *,
@@ -344,10 +336,10 @@ def resolve_fields(
 
     A unit on the field, or in `schema`'s rule for its key, wins; they must
     agree. Otherwise the field takes its kind's unit in the file's unit
-    system: `units`, the read's, or `schema.units`, which must agree, else
-    the class default of the members, `defaults` holding each member and
-    its default, which must be one. `name` names the record or union in
-    errors.
+    system: `units`, the read's, or `schema.units`, which `bind` has
+    checked agree, else the class default of the members, `defaults`
+    holding each member and its default, which must be one. `name` names
+    the record or union in errors.
 
     Raises `SchemaError` naming the key for disagreeing units or systems, a
     unit quantype cannot resolve for the kind, a system with no unit for
@@ -489,17 +481,10 @@ def _file_system(
     defaults: Sequence[tuple[type, str | type[UnitSystem] | None]],
 ) -> type[UnitSystem]:
     """Return the file's unit system: the read's or the schema's, else the classes'."""
-    named = schema.units if schema is not None else None
-    if units is not None and named is not None:
-        read, written = resolve_system(units), resolve_system(named)
-        if read is not written:
-            raise _Unresolved(
-                f"units={read.name!r} on the read and units: {written.name!r} "
-                "in the schema disagree"
-            )
-        return read
-    if units is not None or named is not None:
-        return resolve_system(cast("str | type[UnitSystem]", units or named))
+    if units is None and schema is not None:
+        units = schema.units
+    if units is not None:
+        return resolve_system(units)
     found = [
         (member, None if default is None else resolve_system(default))
         for member, default in defaults
@@ -523,9 +508,7 @@ def _file_system(
 
 
 def _system_label(system: type[UnitSystem] | None) -> str:
-    if system is None:
-        return "none"
-    return system.name if system in BUILTIN_SYSTEMS else system.__name__
+    return "none" if system is None else system_label(system)
 
 
 def _constructed(kind: Any, storage: object, unit: Unit[Any]) -> _Cast:  # noqa: ANN401 — a quantity class, subscripted at runtime

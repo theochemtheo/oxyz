@@ -42,6 +42,11 @@ UNIT_SYSTEMS = ("atomistic", "ase", "metal", "real", "si", "cgs", "atomic")
 def _check_quantity(
     name: str, kind: Kind, quantity: str | None, unit: str | None
 ) -> None:
+    for attribute, value in (("quantity", quantity), ("unit", unit)):
+        if value is not None and not isinstance(value, str):
+            raise ValueError(
+                f"rule {name!r} declares {attribute} {value!r}, which is not a name"
+            )
     if quantity is not None and kind is not Kind.REAL:
         raise ValueError(
             f"rule {name!r} declares quantity {quantity!r} but is not a REAL field"

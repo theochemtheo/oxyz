@@ -43,7 +43,6 @@ from oxyz._record_quantype import (
     QuantityField,
     resolve_system,
     resolve_unit,
-    system_name,
 )
 from oxyz._schema import Kind
 from oxyz._schema_spec import UNIT_SYSTEMS
@@ -326,7 +325,6 @@ def test_resolve_unit_and_system() -> None:
     assert resolve_system("ase") is ASE
     assert resolve_system(ASE) is ASE
     assert resolve_system(MySystem) is MySystem
-    assert system_name(ASE) == "ase"
     with pytest.raises(ValueError, match="atomistic, ase"):
         resolve_system("ASE")
     with pytest.raises(TypeError):
@@ -335,8 +333,6 @@ def test_resolve_unit_and_system() -> None:
         resolve_system(UnitSystem)
     with pytest.raises(TypeError, match="unit 3 is not"):
         resolve_unit(3, Energy)  # ty: ignore[invalid-argument-type]
-    with pytest.raises(ValueError, match="mine"):
-        system_name(MySystem)
 
 
 @pytest.mark.parametrize("version", ["0.4.0", "0.6.0", "1.0", "unknown"])
@@ -486,7 +482,11 @@ def test_converted_and_wrapped_fields_print_alike(atomic_twin: Path) -> None:
     assert _part(loose, "forces") == f"Force(float64[{a.n_atoms}, 3] Ha/a0)"
     html = a._repr_html_()
     assert "eV/Å" in html
-    assert "eV" in html.split("energy", 1)[1]
+    energy = re.search(
+        r"<tr><td>energy</td>(?:<td>[^<]*</td>){2}<td>([^<]*)</td>", html
+    )
+    assert energy is not None, html
+    assert re.fullmatch(r"-\d+\.\d+ eV", energy[1]), energy[1]
 
 
 def test_declaration_forms_give_identical_records(atomic_twin: Path) -> None:
@@ -565,13 +565,6 @@ RESOLUTION_ERRORS = [
         {"schema": _energy_rule(quantity="Energy", unit="hartree")},
         "energy",
         r"ElectronVolts\.energy: .*'eV'.*'hartree'",
-    ),
-    (
-        "read-and-schema-differ",
-        NoUnit,
-        {"units": ASE, "schema": SchemaSpec(units="atomic")},
-        "energy",
-        r"NoUnit\.energy: .*ase.*atomic",
     ),
     (
         "rule-names-another-kind",
@@ -1041,6 +1034,7 @@ def test_from_batch_chooses_each_cast_once(monkeypatch: pytest.MonkeyPatch) -> N
     batch = oxyz.read_batch(MAD, slice(0, 4), schema=Sample.spec())
     oxyz.RecordBatch[Fresh].from_batch(batch, units="ase")
     chosen = len(probes)
+    assert chosen
     oxyz.RecordBatch[Fresh].from_batch(batch, units="ase")
     assert len(probes) == chosen
 
@@ -1081,12 +1075,12 @@ def test_spec_units_name_and_class_agree_and_read_the_file() -> None:
 
 
 def test_spec_rejects_a_custom_system() -> None:
-    with pytest.raises(ValueError, match="'mine' is not built in"):
+    with pytest.raises(ValueError, match="'MySystem' is not built in"):
         Sample.spec(units=MySystem)
 
     class Mine(Sample, units=MySystem): ...
 
-    with pytest.raises(ValueError, match="'mine' is not built in"):
+    with pytest.raises(ValueError, match="'MySystem' is not built in"):
         Mine.spec()
     assert Mine.spec(units="ase").units == "ase"
     with pytest.raises(ValueError, match="units"):
@@ -1134,8 +1128,38 @@ def test_a_plain_records_spec_names_a_built_in_system_class() -> None:
     assert Plain.spec(units=ASE).units == "ase"
     assert Defaulted.spec().units == "ase"
     for custom in (MySystem, Fake):
-        with pytest.raises(ValueError, match="not built in"):
+        with pytest.raises(ValueError, match=f"'{custom.__name__}' is not built in"):
             Plain.spec(units=custom)
+
+
+@pytest.mark.parametrize("plain", [True, False], ids=["plain", "quantity"])
+def test_read_units_must_agree_with_the_schemas_and_a_custom_system_never_does(
+    tmp_path: Path, plain: bool
+) -> None:
+    class Plain(Record):
+        energy: Meta[float] = Meta()
+
+    target: type[Record] = Plain if plain else Sample
+    with pytest.raises(
+        SchemaError, match="units='ase' on the read and units: 'atomic'"
+    ):
+        oxyz.read(
+            unparseable(tmp_path),
+            record=target,
+            schema=SchemaSpec(units="atomic"),
+            units=ASE,
+        )
+    schema = SchemaSpec(units="ase")
+    for custom in (MySystem, Fake):
+        message = (
+            f"units='{custom.__name__}' on the read and units: 'ase' in the "
+            "schema disagree"
+        )
+        with pytest.raises(SchemaError, match=re.escape(message)):
+            oxyz.read(unparseable(tmp_path), record=target, schema=schema, units=custom)
+    assert oxyz.read(MAD, 0, record=target, schema=schema, units=ASE) == oxyz.read(
+        MAD, 0, record=target, units="ase"
+    )
 
 
 class AseCrystal(Record, units=ASE):

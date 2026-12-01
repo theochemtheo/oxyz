@@ -1344,6 +1344,29 @@ def test_a_disagreeing_schema_fails_before_the_file_is_opened(
         oxyz.iread(unparseable(tmp_path), record=record, schema=schema)
 
 
+def test_read_and_schema_units_that_disagree_fail_before_the_file_is_opened(
+    tmp_path: Path,
+):
+    class Plain(Record):
+        energy: Meta[float] = Meta("REF_energy")
+
+    schema = SchemaSpec(units="atomic")
+    message = "units='ase' on the read and units: 'atomic' in the schema disagree"
+    with pytest.raises(SchemaError, match=re.escape(message)) as e:
+        oxyz.read(unparseable(tmp_path), record=Plain, schema=schema, units="ase")
+    assert (e.value.name, e.value.frame_index) == (None, None)
+    with pytest.raises(SchemaError, match=re.escape(message)):
+        oxyz.read_batch(
+            unparseable(tmp_path),
+            record=oxyz.RecordBatch[Plain],
+            schema=schema,
+            units="ase",
+        )
+    assert oxyz.read(MACE, 0, record=Plain, schema=schema, units="atomic") == (
+        oxyz.read(MACE, 0, record=Plain)
+    )
+
+
 def test_an_int_schema_rule_binds_to_a_lax_float_field():
     inferred = oxyz.infer_schema(MACE).to_spec()
     lattice = inferred.rule_for("Lattice", "metadata")

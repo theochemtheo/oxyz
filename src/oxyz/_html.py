@@ -255,42 +255,30 @@ def spec(obj: SchemaSpec) -> str:
             for value in (rule.count, rule.min, rule.max, rule.fill)
         ]
 
-    columns = [
-        [
-            html.escape(r.name),
-            html.escape(column_sig(r.kind, r.width)),
-            "yes" if r.required else "no",
-            *bounds(r),
-            "omit" if r.absent == "omit" else "",
-            html.escape(r.quantity or ""),
-            html.escape(r.unit or ""),
+    def table(
+        caption: str, rules: list[tuple[str, str, ColumnRule | MetadataRule]]
+    ) -> str:
+        quantities = any(rule.quantity is not None for _, _, rule in rules)
+        header = ["name", "type", "required", "count", "min", "max", "fill", "absent"]
+        body = [
+            [
+                html.escape(name),
+                html.escape(sig),
+                "yes" if r.required else "no",
+                *bounds(r),
+                "omit" if r.absent == "omit" else "",
+                *(
+                    [html.escape(r.quantity or ""), html.escape(r.unit or "")]
+                    if quantities
+                    else []
+                ),
+            ]
+            for name, sig, r in rules
         ]
-        for r in obj.columns
-    ]
-    metadata = [
-        [
-            html.escape(r.key),
-            html.escape(metadata_sig(r.kind, r.shape)),
-            "yes" if r.required else "no",
-            *bounds(r),
-            "omit" if r.absent == "omit" else "",
-            html.escape(r.quantity or ""),
-            html.escape(r.unit or ""),
-        ]
-        for r in obj.metadata
-    ]
-    header = [
-        "name",
-        "type",
-        "required",
-        "count",
-        "min",
-        "max",
-        "fill",
-        "absent",
-        "quantity",
-        "unit",
-    ]
+        if quantities:
+            header += ["quantity", "unit"]
+        return _table(caption, header, body)
+
     frame_line = (
         "" if obj.frame is None else f"<p>frame: {html.escape(repr(obj.frame))}</p>"
     )
@@ -298,8 +286,13 @@ def spec(obj: SchemaSpec) -> str:
         "SchemaSpec",
         [obj.mode, *([] if obj.units is None else [f"units: {obj.units}"])],
         frame_line,
-        _table("columns", header, columns),
-        _table("metadata", header, metadata),
+        table(
+            "columns", [(r.name, column_sig(r.kind, r.width), r) for r in obj.columns]
+        ),
+        table(
+            "metadata",
+            [(r.key, metadata_sig(r.kind, r.shape), r) for r in obj.metadata],
+        ),
     )
 
 

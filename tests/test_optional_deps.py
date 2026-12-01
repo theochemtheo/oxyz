@@ -190,6 +190,9 @@ def test_plain_records_do_not_import_quantype() -> None:
         "oxyz.read(sys.argv[1], record=R, schema=s, units='ase')\n"
         "oxyz.read_batch(sys.argv[1], record=RecordBatch[R], schema=s)\n"
         "R.from_frame(oxyz.read(sys.argv[1], 0), units='ase'); R.spec(units='ase')\n"
+        "try:\n    oxyz.read(sys.argv[1], record=R, schema=s, units='atomic')\n"
+        "except oxyz.SchemaError:\n    pass\n"
+        "else:\n    raise AssertionError('disagreeing units were accepted')\n"
         "assert 'quantype' not in sys.modules\n"
     )
     subprocess.run([sys.executable, "-c", code, str(MAD)], check=True)
