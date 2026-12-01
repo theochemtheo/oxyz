@@ -13,16 +13,19 @@ from __future__ import annotations
 import functools
 import importlib.util
 from pathlib import Path
+from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
 import pytest
 from benchmarks.conftest import MAD_N_FRAMES
-from quantype import Energy, Force, Length, Pressure
-from quantype.systems import ASE
 
 import oxyz
 from oxyz import Cell, Column, Matrix3, Meta, Record, RecordBatch
+
+HAS_QUANTYPE = importlib.util.find_spec("quantype") is not None
+
+needs_quantype = pytest.mark.skipif(not HAS_QUANTYPE, reason="quantype not installed")
 
 needs_ase = pytest.mark.skipif(
     importlib.util.find_spec("ase") is None, reason="ase not installed"
@@ -492,13 +495,22 @@ class PlainSample(Record):
     stress: Matrix3[Array | None] = Matrix3()
 
 
-class QuantitySample(Record, units=ASE):
-    species: Column[list[str]] = Column()
-    positions: Column[Length[Array, ASE]] = Column("pos", width=3)
-    forces: Column[Force[Array, ASE]] = Column(width=3)
-    energy: Meta[Energy[float, ASE]] = Meta()
-    cell: Cell[Length[Array, ASE]] = Cell(fill=0.0)
-    stress: Matrix3[Pressure[Array, ASE] | None] = Matrix3()
+if HAS_QUANTYPE:
+    from quantype import Energy, Force, Length, Pressure
+    from quantype.systems import ASE
+
+    class QuantitySample(Record, units=ASE):
+        species: Column[list[str]] = Column()
+        positions: Column[Length[Array, ASE]] = Column("pos", width=3)
+        forces: Column[Force[Array, ASE]] = Column(width=3)
+        energy: Meta[Energy[float, ASE]] = Meta()
+        cell: Cell[Length[Array, ASE]] = Cell(fill=0.0)
+        stress: Matrix3[Pressure[Array, ASE] | None] = Matrix3()
+
+    QUANTITY_BATCH = RecordBatch[QuantitySample]
+else:
+    # Never read: the cases that take them skip without quantype.
+    QuantitySample = QUANTITY_BATCH = cast("Any", None)
 
 
 def oxyz_read_records_of(record: type[Record], output: str):
@@ -528,6 +540,7 @@ def oxyz_read_record_batch_of(batch_type: type[RecordBatch], output: str):
         pytest.param(
             oxyz_read_records_of(QuantitySample, "quantity record frames"),
             id="oxyz-quantity-record",
+            marks=needs_quantype,
         ),
     ],
 )
@@ -545,10 +558,9 @@ def test_read_records_mad_full(benchmark, read, mad_full):
             id="oxyz-plain-record-batch",
         ),
         pytest.param(
-            oxyz_read_record_batch_of(
-                RecordBatch[QuantitySample], "quantity record batch"
-            ),
+            oxyz_read_record_batch_of(QUANTITY_BATCH, "quantity record batch"),
             id="oxyz-quantity-record-batch",
+            marks=needs_quantype,
         ),
     ],
 )
