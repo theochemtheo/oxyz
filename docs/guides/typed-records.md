@@ -230,10 +230,14 @@ wherever `record=` is, and on `R.from_frame` and `RecordBatch[R].from_batch`,
 which take no schema: a unit given only in a schema rule cannot reach them.
 `units=` without `record=` raises `ValueError`.
 
-An unknown name, a unit of the wrong kind, disagreeing declarations, or union
-members whose class defaults differ when neither the read nor the schema names a
-system, each raise before the file is opened, naming the field. Once a read
-has bound its record, it does not fail on units.
+A unit name quantype cannot resolve, a unit of the wrong kind, a field with no
+unit, disagreeing field-level units, or union members whose class defaults
+differ when neither the read nor the schema names a system, raise `SchemaError`
+naming the field. A read's `units=` that disagrees with the schema's `units:`
+raises `SchemaError` naming both. An unknown system name raises `ValueError`
+listing the built-in names, at class definition, when the schema is built, or
+on the call. All of these are raised before the file is opened; once a read has
+bound its record, it does not fail on units.
 
 ```python title="Override one field, or keep the file's unit"
 class HartreeEnergy(Record, units="ase"):
@@ -288,12 +292,13 @@ holds.
   converted field displays in the system's unit, as an unconverted one does,
   so two records of one class print alike whatever their files held.
 
-A field wraps the array the reader parsed, without a copy, unless its numbers
-must change. A copy is made for a conversion between differing units, for an
-integer in the file promoted to a float field, and for a unit with an offset
-(`°C`), which quantype stores in another unit. Ownership otherwise follows the
-rest of the record: read-owned arrays are writable, and `from_frame` and
-`from_batch` give read-only arrays.
+A field wraps the array the reader parsed where it can. A copy is made for a
+conversion between units that differ, including an equal-valued unit under
+another name; for an integer in the file promoted to a float field; and for a
+unit quantype cannot store as given, such as an offset unit (`°C`) or a
+dimensionless composed unit, which it stores in another unit. Ownership
+otherwise follows the rest of the record: read-owned arrays are writable, and
+`from_frame` and `from_batch` give read-only arrays.
 
 In a batch, a quantity takes its batch form as other fields do:
 `Energy[float, ASE]` becomes `Energy[NDArray[np.float64], ASE]`, and an
@@ -322,6 +327,12 @@ Building a quantity takes a small, fixed time. A batch builds each quantity
 field once; a frame-by-frame read builds it once per frame. Read bulk quantity
 data with `read_batch` or `iread_batch`, and take individual records from the
 batch where they are needed.
+
+Records and record batches with quantity fields do not survive pickling with
+quantype 0.5.0. An unpickled one looks intact, but comparing it, or converting
+one of its quantities with `.magnitude(unit)`, raises `ValueError`. This affects
+anything that passes samples between processes by pickling them, such as
+PyTorch `DataLoader` workers; return plain arrays from the worker instead.
 
 ## Read restrictions and typing boundaries
 
@@ -352,11 +363,11 @@ batch where they are needed.
     and union rows. Generic `RecordBatch[R]` does not expose typed field
     attributes; use `batch[R.field]`. String-name lookup returns `Any`.
     Typed-key lookup of a quantity field keeps its kind and system:
-    `batch[Sample.energy]` for `Meta[Energy[float, ASE]]` is
+    `batch[Labelled.energy]`, for `energy: Meta[Energy[float, ASE]]`, is
     `Energy[NDArray[np.float64], ASE]`. mypy accepts assigning a no-system
-    field's batch value to a name declared with a system,
-    `n: Energy[Array, ASE] = batch[Sample.free]`, which ty, pyright and
-    pyrefly reject.
+    field's batch value to a name declared with a system: for a record `R`
+    with `free: Meta[Energy[float]]`, `n: Energy[Array, ASE] = batch[R.free]`,
+    which ty, pyright and pyrefly reject.
     NumPy shape checks remain runtime checks. `ty` may accept an omitted
     default-form constructor field which runtime still requires. Runtime batch
     constructor keywords `present=` and `tags=` are not visible to the checker;

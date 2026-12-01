@@ -61,8 +61,10 @@ Owners are under `src/oxyz/`; checks are under `tests/`.
   first, then read `units=` with schema `units:` (must agree), then the class
   default; none is a `SchemaError`. Never guess a convention, and never fail at
   read time once binding succeeds. System names are lowercase and case-sensitive.
-- A copy is made only where numbers change: conversion between differing units,
-  integer promotion, offset units. Do not promise more.
+- A copy is made for a conversion between units that differ (an equal-valued
+  unit under another name included), integer promotion, and a unit quantype
+  cannot store as given (an offset unit such as `°C`, a dimensionless composed
+  unit). Do not present this as a complete list.
 
 ## Targeted verification
 

@@ -18,17 +18,19 @@ inherited, and either of the other two replaces it. A field-level unit, given as
 `unit=` on the specifier, as a quantype `Unit` in `Annotated` or as `unit:` on a
 schema rule, beats any system; where several are given they must agree. There is
 no default convention: a quantity field with no declared unit raises
-`SchemaError`. Every unit error is raised when the record binds, before the file
-is opened, so a read never fails on units once it has started.
+`SchemaError`. Every unit error is raised at class definition, when a schema is
+built, or when the record binds; always before the file is opened, so a read
+never fails on units once it has started.
 
 The annotation's system decides conversion. `Kind[V]` keeps the file's unit and
 wraps the parsed value. `Kind[V, S]` holds its numbers in `S`'s unit for the
 kind, converting only where the file's unit differs. A converted field carries
 no display unit of its own: it shows in the system's unit, as an unconverted
-field of the same annotation does. A copy is made only where the numbers change:
-a conversion, an integer promoted to float, or a unit with an offset (`°C`),
-which quantype stores in another unit. Which cast a field uses is chosen at
-binding.
+field of the same annotation does. A copy is made for a conversion between units
+that differ, including an equal-valued unit under another name; for an integer
+promoted to float; and for a unit quantype cannot store as given, such as an
+offset unit (`°C`) or a dimensionless composed unit, which it stores in another
+unit. Which cast a field uses is chosen at binding.
 
 `R.from_frame` and `RecordBatch[R].from_batch` take `units=` but no schema, so a
 unit given only in a schema rule cannot reach them. A union resolves one system
