@@ -133,7 +133,17 @@ TIERS = {
     "base": set(),
     "ase": {"ase"},
     "s3": {"boto3", "moto", "obstore"},
-    "full": {"ase", "boto3", "metatomic", "moto", "obstore", "torch", "torch_sim"},
+    "quantype": {"quantype"},
+    "full": {
+        "ase",
+        "boto3",
+        "metatomic",
+        "moto",
+        "obstore",
+        "quantype",
+        "torch",
+        "torch_sim",
+    },
 }
 _OPTIONAL = sorted(set().union(*TIERS.values()))
 

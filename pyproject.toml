@@ -57,6 +57,8 @@ metatomic = ["torch>=2", "metatomic-torch"]
 torch-sim = ["torch>=2", "torch-sim-atomistic"]
 # 0.11 stabilises get().stream() and the provider config TypedDicts.
 s3 = ["obstore>=0.11"]
+# 0.5 has from_magnitude, system_named and to_numpy; pre-1.0 minors may break.
+quantype = ["quantype>=0.5,<0.6"]
 
 [dependency-groups]
 # Benchmark dependencies are pinned in benchmarks/run.py (PEP 723).
@@ -78,6 +80,7 @@ dev = [
     "mypy>=1.13",
     "obstore>=0.11",
     "prek>=0.4.11",
+    "quantype>=0.5",
     "ruff>=0.17.6",
     "rumdl>=0.2.45",
     "seaborn>=0.13.2",
