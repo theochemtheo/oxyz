@@ -42,8 +42,8 @@ if TYPE_CHECKING:
     type _Fields = tuple[tuple[str, FieldType, FieldSpec[Any]], ...]
     type _Cast = Callable[[Any, bool], Quantity[Any, Any, Any]]
 
-_MIN = (0, 5)
-_BELOW = (0, 6)
+_MIN = (0, 6)
+_BELOW = (0, 7)
 
 
 def _check_version(version: str) -> None:

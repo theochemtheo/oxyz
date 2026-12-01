@@ -335,16 +335,16 @@ def test_resolve_unit_and_system() -> None:
         resolve_unit(3, Energy)  # ty: ignore[invalid-argument-type]
 
 
-@pytest.mark.parametrize("version", ["0.4.0", "0.6.0", "1.0", "unknown"])
+@pytest.mark.parametrize("version", ["0.5.0", "0.7.0", "1.0", "unknown"])
 def test_unsupported_quantype_version_gives_the_install_hint(version: str) -> None:
     with pytest.raises(
         ImportError,
-        match=rf"quantype>=0\.5,<0\.6 .*found {version}; install oxyz\[quantype\]",
+        match=rf"quantype>=0\.6,<0\.7 .*found {version}; install oxyz\[quantype\]",
     ):
         _record_quantype._check_version(version)
 
 
-@pytest.mark.parametrize("version", ["0.5.0", "0.5.12", "0.5.1rc1"])
+@pytest.mark.parametrize("version", ["0.6.0", "0.6.12", "0.6.1rc1"])
 def test_supported_quantype_versions_pass(version: str) -> None:
     _record_quantype._check_version(version)
 
@@ -901,11 +901,6 @@ def test_equality_of_quantity_records() -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="quantype 0.5.0 unpickles a Unit with a new kind, which no longer "
-    "matches its quantity class",
-)
 def test_quantity_records_survive_pickling() -> None:
     a = oxyz.read(MAD, 150, record=Sample, units=ASE)
     b = pickle.loads(pickle.dumps(a))
@@ -1260,11 +1255,6 @@ def test_slices_are_views_and_gathers_keep_quantities(mad_batch: SampleBatch) ->
         assert list(picked) == [d[int(i)] for i in picked.frame_indices]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="quantype 0.5.0 unpickles a Unit with a new kind, which no longer "
-    "matches its quantity class",
-)
 def test_quantity_records_and_batches_pickle(mad_batch: SampleBatch) -> None:
     d = mad_batch
     assert pickle.loads(pickle.dumps(d)) == d

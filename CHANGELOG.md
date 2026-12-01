@@ -19,10 +19,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   and `Matrix3` for a single field. A field whose annotation names a unit system
   is converted to it where the file's units differ; one that names none keeps
   the file's unit. There is no default convention: a quantity field with no
-  declared unit raises `SchemaError` before the file is read. With quantype
-  0.5.0, records and batches with quantity fields do not survive pickling (for
-  example, `DataLoader` workers that return samples): comparing or converting
-  them after unpickling raises. See
+  declared unit raises `SchemaError` before the file is read. See
   [physical units](https://github.com/theochemtheo/oxyz/blob/main/docs/guides/typed-records.md#physical-units).
 - Schemas carry `units`, a built-in unit system's name, and REAL rules carry
   `quantity` and `unit`. Loading such a schema does not need quantype; a plain

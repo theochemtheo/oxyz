@@ -328,12 +328,6 @@ field once; a frame-by-frame read builds it once per frame. Read bulk quantity
 data with `read_batch` or `iread_batch`, and take individual records from the
 batch where they are needed.
 
-Records and record batches with quantity fields do not survive pickling with
-quantype 0.5.0. An unpickled one looks intact, but comparing it, or converting
-one of its quantities with `.magnitude(unit)`, raises `ValueError`. This affects
-anything that passes samples between processes by pickling them, such as
-PyTorch `DataLoader` workers; return plain arrays from the worker instead.
-
 ## Read restrictions and typing boundaries
 
 - `read`/`iread` accept a record class or sibling-record union; batch readers
