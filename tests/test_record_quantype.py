@@ -1672,6 +1672,25 @@ def test_members_sharing_a_quantity_field_must_share_a_class_default(
     bind(Labelled | other, units="ase")
 
 
+class AseNoEnergy(Record, units="ase"):
+    label: Meta[str] = Meta(fill="")
+
+
+class BareEnergy(Record):
+    energy: Meta[Energy[float]] = Meta()
+
+
+def test_a_class_default_is_not_lent_to_a_member_without_one(tmp_path: Path) -> None:
+    union = AseNoEnergy | BareEnergy
+    path = unparseable(tmp_path)
+    pattern = r"^energy \(in AseNoEnergy \| BareEnergy\): no unit declared"
+    with pytest.raises(SchemaError, match=pattern):
+        oxyz.read(path, record=union)
+    with pytest.raises(SchemaError, match=pattern):
+        oxyz.read_batch(path, record=oxyz.RecordBatch[union])
+    assert oxyz.RecordBatch[union].spec().units is None
+
+
 def test_a_failing_conversion_still_renders_the_repr(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
