@@ -458,11 +458,13 @@ def _is_unit(item: object) -> TypeGuard[Unit[Any]]:
     return kind.__name__ == "Unit" and in_quantype(kind.__module__)
 
 
-def check_units(units: object) -> None:
-    """Check a `units=` value without importing quantype.
+def check_units(units: object) -> str | None:
+    """Check a `units=` value without importing quantype; return its built-in name.
 
-    Raises `ValueError` for a name that is not a built-in system's, and
-    `TypeError` for anything but a name or a quantype `UnitSystem` subclass.
+    The name is that of the built-in system `units` names or is, or `None`
+    for a custom `UnitSystem`. Raises `ValueError` for a name that is not a
+    built-in system's, and `TypeError` for anything but a name or a
+    quantype `UnitSystem` subclass.
     """
     from oxyz._record_fields import in_quantype
     from oxyz._schema_spec import UNIT_SYSTEMS
@@ -473,7 +475,8 @@ def check_units(units: object) -> None:
                 f"units {units!r} is not a built-in unit system; use one "
                 f"of {', '.join(UNIT_SYSTEMS)}"
             )
-    elif not (
+        return units
+    if not (
         isinstance(units, type)
         and any(
             base.__name__ == "UnitSystem" and in_quantype(base.__module__)
@@ -484,6 +487,15 @@ def check_units(units: object) -> None:
             f"units must be a built-in unit system's name or a quantype "
             f"UnitSystem subclass, got {units!r}"
         )
+    name = getattr(units, "name", None)
+    return name if in_quantype(units.__module__) and name in UNIT_SYSTEMS else None
+
+
+def system_key(
+    units: str | type[UnitSystem] | None,
+) -> str | type[UnitSystem] | None:
+    """Return a class default as compared across members: a built-in by name."""
+    return None if units is None else check_units(units) or units
 
 
 @dataclass_transform(
@@ -683,8 +695,6 @@ class Record(metaclass=RecordMeta):
         the field declares one: a name as given, a `Unit` by its name. The
         spec's `units` is `units`, else the class default, so the spec
         describes the dataset's file and a read with it needs no `units=`.
-        For a record without quantity fields, `units` is checked but written
-        only when it is a name.
 
         A plain read with this spec is not a record read. It fills where a
         record has `None`; under `conformance="warn"` it keeps a frame that
@@ -695,10 +705,9 @@ class Record(metaclass=RecordMeta):
         Raises
         ------
         ValueError
-            `units`, or the class default, is not a built-in system, by name
-            or, for a record with quantity fields, as a class; or, naming
-            the field, a declared `Unit` whose name gives another unit of
-            its kind, or none.
+            `units`, or the class default, is not a built-in system, by
+            name or as a class; or, naming the field, a declared `Unit`
+            whose name gives another unit of its kind, or none.
         TypeError
             `units` is neither a name nor a `UnitSystem` subclass.
         """
@@ -882,17 +891,20 @@ def described_spec(
 ) -> SchemaSpec:
     """Return `spec_of`'s spec, with quantities, declared units and `units` written.
 
-    Without quantity fields, quantype is not imported, and a `units` class
-    is checked but not written. `name` names the record or union in errors.
+    `units` is written as its built-in system's name; a custom system
+    raises `ValueError`. Without quantity fields, quantype is not imported.
+    `name` names the record or union in errors.
     """
-    if units is not None:
-        check_units(units)
-    spec = spec_of(fields, union)
+    written = None if units is None else check_units(units)
+    if units is not None and written is None:
+        raise ValueError(
+            f"unit system {getattr(units, 'name', units)!r} is not built in, so a "
+            "schema cannot name it"
+        )
+    spec = dataclasses.replace(spec_of(fields, union), units=written)
     if any(field.has_unit for _, field, _ in fields):
         from oxyz._record_quantype import describe_quantities
 
         members = 1 if union is None else len(union.members)
-        return describe_quantities(
-            spec, fields, units=units, name=name, union=members > 1
-        )
-    return dataclasses.replace(spec, units=units if isinstance(units, str) else None)
+        return describe_quantities(spec, fields, name=name, union=members > 1)
+    return spec

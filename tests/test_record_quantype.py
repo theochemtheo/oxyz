@@ -1107,3 +1107,53 @@ def test_spec_rejects_a_unit_its_name_does_not_give_back() -> None:
 
     with pytest.raises(ValueError, match=r"^Unnamed\.e: .*'mine'"):
         Unnamed.spec()
+
+
+class Fake(UnitSystem, name="ase"):
+    length = u.angstrom
+    energy = u.electron_volt
+    time = u.femtosecond
+
+
+def test_built_in_systems_are_recognised_without_quantype() -> None:
+    from oxyz._record import check_units
+
+    assert [check_units(system) for system in BUILTIN_SYSTEMS] == list(UNIT_SYSTEMS)
+    assert check_units("atomic") == "atomic"
+    assert check_units(MySystem) is None
+    assert check_units(Fake) is None
+
+
+def test_a_plain_records_spec_names_a_built_in_system_class() -> None:
+    class Plain(Record):
+        energy: Meta[float] = Meta()
+
+    class Defaulted(Plain, units=ASE): ...
+
+    assert Plain.spec(units=ASE) == Plain.spec(units="ase")
+    assert Plain.spec(units=ASE).units == "ase"
+    assert Defaulted.spec().units == "ase"
+    for custom in (MySystem, Fake):
+        with pytest.raises(ValueError, match="not built in"):
+            Plain.spec(units=custom)
+
+
+class AseCrystal(Record, units=ASE):
+    energy: Meta[Energy[float]] = Meta()
+    cell: Cell[Array] = Cell()
+
+
+class FakeCrystal(Record, units=Fake):
+    energy: Meta[Energy[float]] = Meta()
+    cell: Cell[Array] = Cell()
+
+
+def test_a_name_and_its_class_are_one_union_default() -> None:
+    assert oxyz.RecordBatch[AseMolecule | AseCrystal].spec().units == "ase"
+    assert oxyz.RecordBatch[AseMolecule | FakeCrystal].spec().units is None
+    fields = {name: ft for name, ft, _ in bind(AseMolecule | AseCrystal).fields}
+    energy = fields["energy"]
+    assert isinstance(energy, QuantityField)
+    assert energy.unit is u.electron_volt
+    with pytest.raises(SchemaError, match=r"AseMolecule \(ase\), FakeCrystal \(Fake\)"):
+        bind(AseMolecule | FakeCrystal)

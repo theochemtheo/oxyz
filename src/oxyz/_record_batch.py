@@ -47,6 +47,7 @@ from oxyz._record import (
     resolve_hints,
     resolved_fields,
     slotted_dataclass,
+    system_key,
 )
 from oxyz._record_union import UnionPlan, members_of, union_plan
 from oxyz._schema_spec import SchemaSpec
@@ -470,7 +471,7 @@ class RecordBatch[R: Record](FrameLayout, metaclass=RecordBatchMeta):
         """
         union = cls._record_layout().union
         if units is None:
-            defaults = set(union.units)
+            defaults = {system_key(default) for default in union.units}
             units = defaults.pop() if len(defaults) == 1 else None
         return described_spec(union.name, union.fields, union, units)
 

@@ -381,15 +381,13 @@ def describe_quantities(
     spec: SchemaSpec,
     fields: _Fields,
     *,
-    units: str | type[UnitSystem] | None,
     name: str,
     union: bool,
 ) -> SchemaSpec:
     """Return `spec` with each quantity field's kind and declared unit on its rule.
 
-    `units`, already checked, is written as its built-in system's name.
-    Raises `ValueError` for a system that is not built in, and, naming the
-    field, for a declared `Unit` that its name does not give back.
+    Raises `ValueError`, naming the field, for a declared `Unit` that its
+    name does not give back.
     """
     described: dict[tuple[str, str], tuple[str, str | None]] = {}
     for field_name, field, key in fields:
@@ -410,7 +408,6 @@ def describe_quantities(
         spec,
         columns=tuple(rule(c, "column", c.name) for c in spec.columns),
         metadata=tuple(rule(m, "metadata", m.key) for m in spec.metadata),
-        units=None if units is None else system_name(resolve_system(units)),
     )
 
 
@@ -510,8 +507,7 @@ def _file_system(
     systems = {system for _, system in found}
     if len(systems) > 1:
         members = ", ".join(
-            f"{member.__name__} ({'none' if system is None else system.name})"
-            for member, system in found
+            f"{member.__name__} ({_system_label(system)})" for member, system in found
         )
         raise _Unresolved(
             f"the members' class units differ: {members}; name the file's units "
@@ -524,6 +520,12 @@ def _file_system(
             "system with units= on the read, in the schema or on the class"
         )
     return system
+
+
+def _system_label(system: type[UnitSystem] | None) -> str:
+    if system is None:
+        return "none"
+    return system.name if system in BUILTIN_SYSTEMS else system.__name__
 
 
 def _constructed(kind: Any, storage: object, unit: Unit[Any]) -> _Cast:  # noqa: ANN401 — a quantity class, subscripted at runtime
