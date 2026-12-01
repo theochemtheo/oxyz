@@ -1070,6 +1070,10 @@ def test_quantity_records_survive_pickling() -> None:
     b = pickle.loads(pickle.dumps(a))
     assert b.forces.system is ASE
     assert b == a
+    assert b.energy.magnitude(u.hartree) == a.energy.magnitude(u.hartree)
+    np.testing.assert_array_equal(
+        b.forces.magnitude(u.hartree_per_bohr), a.forces.magnitude(u.hartree_per_bohr)
+    )
 
 
 def test_optional_quantity_is_none_where_absent() -> None:
@@ -1421,8 +1425,14 @@ def test_slices_are_views_and_gathers_keep_quantities(mad_batch: SampleBatch) ->
 
 def test_quantity_records_and_batches_pickle(mad_batch: SampleBatch) -> None:
     d = mad_batch
-    assert pickle.loads(pickle.dumps(d)) == d
-    assert pickle.loads(pickle.dumps(d[0])) == d[0]
+    back = pickle.loads(pickle.dumps(d))
+    assert back == d
+    np.testing.assert_array_equal(
+        back.energy.magnitude(u.hartree), d.energy.magnitude(u.hartree)
+    )
+    row = pickle.loads(pickle.dumps(d[0]))
+    assert row == d[0]
+    assert row.energy.magnitude(u.hartree) == d[0].energy.magnitude(u.hartree)
 
 
 def test_converted_batch(atomic_twin: Path, mad_batch: SampleBatch) -> None:
