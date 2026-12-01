@@ -761,6 +761,76 @@ def test_offset_units_take_the_constructor_path(tmp_path: Path) -> None:
     assert oxyz.read(path, 0, record=T) == r
 
 
+def test_an_offset_unit_column_is_read_only_unless_owned(tmp_path: Path) -> None:
+    class T(Record):
+        t: Column[Temperature[Array]] = Column(unit="degC")
+
+    path = tmp_path / "t.xyz"
+    path.write_text(
+        "2\nProperties=species:S:1:pos:R:3:t:R:1\nH 0 0 0 25.0\nH 0 0 1 30.0\n"
+    )
+    f = oxyz.read(path, 0)
+    view = bind(T).cast_frame(f, owned=False)
+    assert isinstance(view, T)
+    np.testing.assert_array_equal(view.t.magnitude(), [25.0, 30.0])
+    assert not view.t.magnitude(u.kelvin).flags.writeable
+    assert oxyz.read(path, 0, record=T).t.magnitude(u.kelvin).flags.writeable
+
+
+class Partial(UnitSystem, name="partial"):
+    length = u.angstrom
+    energy = u.electron_volt
+    time = u.femtosecond
+
+    @classmethod
+    def unit_for(cls, kind: Any) -> Any:
+        if kind is Temperature:
+            raise ValueError("partial has no temperature unit")
+        return super().unit_for(kind)
+
+
+class FileTemperature(Record):
+    t: Meta[Temperature[float]] = Meta("T")
+
+
+class PartialTemperature(Record):
+    t: Meta[Temperature[float, Partial]] = Meta("T", unit="kelvin")
+
+
+@pytest.mark.parametrize(
+    ("record", "units"),
+    [(FileTemperature, Partial), (PartialTemperature, None)],
+    ids=["file-system", "field-system"],
+)
+def test_a_system_without_the_kinds_unit_is_a_schema_error(
+    tmp_path: Path, record: Any, units: Any
+) -> None:
+    with pytest.raises(SchemaError, match=r"\.t: .*no temperature unit") as e:
+        oxyz.read(unparseable(tmp_path), record=record, units=units)
+    assert (e.value.name, e.value.frame_index) == ("T", None)
+    assert isinstance(e.value.__cause__, ValueError)
+
+
+def _same_named_members() -> Any:
+    class Member(Record, units="ase"):
+        energy: Meta[Energy[float]] = Meta()
+        subset: Meta[str] = Meta()
+
+    first = Member
+
+    class Member(Record, units="atomic"):
+        energy: Meta[Energy[float]] = Meta()
+        cell: Cell[Array] = Cell()
+
+    return first | Member
+
+
+def test_same_named_members_with_different_defaults_raise(tmp_path: Path) -> None:
+    with pytest.raises(SchemaError, match=r"Member \(ase\).*Member \(atomic\)") as e:
+        oxyz.read(unparseable(tmp_path), record=_same_named_members())
+    assert (e.value.name, e.value.frame_index) == ("energy", None)
+
+
 def test_init_checks_kind_system_and_storage() -> None:
     forces = np.zeros((2, 3))
 

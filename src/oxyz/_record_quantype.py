@@ -11,6 +11,7 @@ import numpy as np
 import numpy.typing as npt
 import quantype
 from quantype import Unit
+from quantype.catalogue import builtin_catalogue
 from quantype.systems import BUILTIN_SYSTEMS, NoSystem, UnitSystem, system_named
 from quantype.typing import quantity_type
 
@@ -29,7 +30,7 @@ from oxyz._schema_match import SchemaError
 from oxyz._schema_spec import UNIT_SYSTEMS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Sequence
 
     from quantype import Quantity
     from quantype.systems import AnySystem
@@ -215,8 +216,7 @@ class QuantityField(FieldType):
             try:
                 kind.from_magnitude(np.zeros(()), unit)
             except ValueError:
-                typed = kind[storage]
-                return lambda raw, _owned: typed(raw, unit)
+                return _constructed(kind, storage, unit)
             from_magnitude = kind.from_magnitude
             return lambda raw, _owned: from_magnitude(raw, unit)
         system = cast("type[UnitSystem]", system)
@@ -337,7 +337,7 @@ def resolve_fields(
     *,
     units: str | type[UnitSystem] | None,
     schema: SchemaSpec | None,
-    defaults: Mapping[str, str | type[UnitSystem] | None],
+    defaults: Sequence[tuple[type, str | type[UnitSystem] | None]],
     name: str,
 ) -> _Fields:
     """Return `fields` with each quantity field's file unit resolved.
@@ -345,15 +345,22 @@ def resolve_fields(
     A unit on the field, or in `schema`'s rule for its key, wins; they must
     agree. Otherwise the field takes its kind's unit in the file's unit
     system: `units`, the read's, or `schema.units`, which must agree, else
-    the class default of the members, named by `defaults`, which must be
-    one. `name` names the record or union in errors.
+    the class default of the members, `defaults` holding each member and
+    its default, which must be one. `name` names the record or union in
+    errors.
 
     Raises `SchemaError` naming the key for disagreeing units or systems, a
-    unit quantype cannot resolve for the kind, a rule naming another
-    quantity, or no unit at all.
+    unit quantype cannot resolve for the kind, a system with no unit for
+    it, a rule naming another quantity, or no unit at all.
     """
     union = len(defaults) > 1
-    file_system: type[UnitSystem] | None = None
+    found: list[type[UnitSystem]] = []
+
+    def file_system() -> type[UnitSystem]:
+        if not found:
+            found.append(_file_system(units, schema, defaults))
+        return found[0]
+
     resolved: list[tuple[str, FieldType, FieldSpec[Any]]] = []
     for field_name, field, spec in fields:
         if not isinstance(field, QuantityField):
@@ -363,18 +370,30 @@ def resolve_fields(
         assert key is not None  # noqa: S101 — type-narrowing only
         where = f"{field_name} (in {name})" if union else f"{name}.{field_name}"
         try:
-            unit = _field_unit(field, _rule(schema, field.axis, key))
-            if unit is None:
-                file_system = file_system or _file_system(units, schema, defaults)
-                unit = file_system.unit_for(field._kind())  # noqa: SLF001 — same module
+            own = _resolved(field, _rule(schema, field.axis, key), file_system)
         except _Unresolved as error:
             raise SchemaError(f"{where}: {error}", name=key) from error.__cause__
-        resolved.append((field_name, field.resolved(unit), spec))
+        resolved.append((field_name, own, spec))
     return tuple(resolved)
 
 
 class _Unresolved(Exception):  # noqa: N818 — re-raised as a SchemaError
     pass
+
+
+def _resolved(
+    field: QuantityField,
+    rule: ColumnRule | MetadataRule | None,
+    file_system: Callable[[], type[UnitSystem]],
+) -> QuantityField:
+    unit = _field_unit(field, rule)
+    # A custom system's `unit_for` may refuse a kind, here or in the cast.
+    try:
+        if unit is None:
+            unit = file_system().unit_for(field._kind())  # noqa: SLF001 — same module
+        return field.resolved(unit)
+    except (LookupError, TypeError, ValueError) as error:
+        raise _Unresolved(str(error)) from error
 
 
 def _rule(
@@ -416,7 +435,7 @@ def _field_unit(
 def _file_system(
     units: str | type[UnitSystem] | None,
     schema: SchemaSpec | None,
-    defaults: Mapping[str, str | type[UnitSystem] | None],
+    defaults: Sequence[tuple[type, str | type[UnitSystem] | None]],
 ) -> type[UnitSystem]:
     """Return the file's unit system: the read's or the schema's, else the classes'."""
     named = schema.units if schema is not None else None
@@ -430,15 +449,15 @@ def _file_system(
         return read
     if units is not None or named is not None:
         return resolve_system(cast("str | type[UnitSystem]", units or named))
-    found = {
-        member: None if default is None else resolve_system(default)
-        for member, default in defaults.items()
-    }
-    systems = set(found.values())
+    found = [
+        (member, None if default is None else resolve_system(default))
+        for member, default in defaults
+    ]
+    systems = {system for _, system in found}
     if len(systems) > 1:
         members = ", ".join(
-            f"{member} ({'none' if system is None else system.name})"
-            for member, system in found.items()
+            f"{member.__name__} ({'none' if system is None else system.name})"
+            for member, system in found
         )
         raise _Unresolved(
             f"the members' class units differ: {members}; name the file's units "
@@ -451,6 +470,33 @@ def _file_system(
             "system with units= on the read, in the schema or on the class"
         )
     return system
+
+
+def _constructed(kind: Any, storage: object, unit: Unit[Any]) -> _Cast:  # noqa: ANN401 — a quantity class, subscripted at runtime
+    """Return the typed-constructor cast, which stores numbers in another unit.
+
+    Unless owned, the array it stores is made read-only. quantype stores it
+    in the kind's canonical unit, whose magnitude is that array itself.
+    """
+    typed = kind[storage]
+    if storage is float:
+        return lambda raw, _owned: typed(raw, unit)
+    spec = builtin_catalogue().quantities.get(kind.kind)
+    stored = None if spec is None else kind.unit_named(spec.canonical_unit)
+    probe = typed(np.zeros(1), unit)
+    if stored is None or probe.magnitude(stored) is not probe.magnitude(stored):
+        raise _Unresolved(
+            f"quantype stores {kind.kind} in {unit.symbol} in a unit oxyz cannot "
+            "find, so the numbers could not be kept read-only"
+        )
+
+    def construct(raw: object, owned: bool) -> Quantity[Any, Any, Any]:  # noqa: FBT001 — the cast's positional signature
+        value = typed(raw, unit)
+        if not owned:
+            value.magnitude(stored).flags.writeable = False
+        return value
+
+    return construct
 
 
 def _symbol(value: Quantity[Any, Any, Any]) -> str:
