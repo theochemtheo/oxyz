@@ -129,27 +129,34 @@ class QuantityField(FieldType):
     def equal(self, a: object, b: object) -> bool:
         """Report whether two quantities share kind and system and hold equal values.
 
-        `b` is read in `a`'s unit; NaN equals NaN.
+        A system field compares the values in its system; otherwise each side
+        is read in the other's unit, and both must agree. NaN equals NaN.
         """
         if not (self._holds(a) and self._holds(b)):
             return a is b
         if type(a) is not type(b) or a.system is not b.system:
             return False
-        return _summary.values_equal(self._numbers(a), b.magnitude(a.unit))
+        equal = _summary.values_equal
+        if a.system is not NoSystem:
+            return equal(a.value, b.value)
+        # Conversions round, so reading only `b` in `a`'s unit is not symmetric.
+        return equal(a.magnitude(), b.magnitude(a.unit)) and (
+            a.unit == b.unit or equal(b.magnitude(), a.magnitude(b.unit))
+        )
 
     def summarise(self, value: object) -> str:
         """Describe a quantity: `Force(float64[3, 3] eV/Å, ASE)`, `Energy(-1.5 Ha)`."""
         if not self._holds(value):
             return super().summarise(value)
         system = "" if value.system is NoSystem else f", {value.system.__name__}"
-        plain = super().summarise(self._numbers(value))
+        plain = super().summarise(value.magnitude())
         return f"{type(value).__name__}({plain} {_symbol(value)}{system})"
 
     def shown(self, value: object) -> tuple[object, str]:
-        """Return a quantity's numbers and its unit's symbol."""
+        """Return a quantity's magnitude in its display unit, and that unit's symbol."""
         if not self._holds(value):
             return value, ""
-        return self._numbers(value), _symbol(value)
+        return value.magnitude(), _symbol(value)
 
     def annotation(self) -> object:
         """Return the canonical annotation of this form's value."""

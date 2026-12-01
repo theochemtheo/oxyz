@@ -32,6 +32,11 @@ promoted to float; and for a unit quantype cannot store as given, such as an
 offset unit (`°C`) or a dimensionless composed unit, which it stores in another
 unit. Which cast a field uses is chosen at binding.
 
+Equality compares a system field's numbers in the system's unit. A field with
+no system reads each side in the other's unit, as a conversion one way can round
+where the other does not. A quantity built in Python with a display unit prints
+in that unit, with its magnitude, as quantype's own `repr` does.
+
 `R.from_frame` and `RecordBatch[R].from_batch` take `units=` but no schema, so a
 unit given only in a schema rule cannot reach them. A union resolves one system
 for the file; members whose class defaults differ raise unless the read or the

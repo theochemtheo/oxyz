@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import dataclasses
 import pickle
 import re
 from pathlib import Path
@@ -920,6 +921,92 @@ def test_equality_of_quantity_records() -> None:
     assert not fields["energy"].equal(
         Energy.from_value(1.0, ASE), Force.from_value(1.0, ASE)
     )
+
+
+class AseEnergy(Record):
+    energy: Meta[Energy[float, ASE]] = Meta()
+    t: Meta[Temperature[float, ASE] | None] = Meta("T")
+
+
+class PlainEnergy(Record):
+    energy: Meta[Energy[float]] = Meta()
+    t: Meta[Temperature[float] | None] = Meta("T")
+
+
+DEGC, KELVIN = Temperature.unit_named("degC"), u.kelvin
+
+
+def _both_ways(a: object, b: object) -> tuple[bool, bool]:
+    return a == b, b == a
+
+
+@pytest.mark.parametrize(
+    ("cls", "energy", "temperature"),
+    [
+        (AseEnergy, Energy[float, ASE], Temperature[float, ASE]),
+        (PlainEnergy, Energy[float], Temperature[float]),
+    ],
+)
+def test_quantity_equality_across_display_units(
+    cls: Any, energy: Any, temperature: Any
+) -> None:
+    def record(e: float, unit: Any, t: tuple[float, Any] | None = None) -> Any:
+        t_value = None if t is None else temperature(*t)
+        return cls(n_atoms=1, energy=energy(e, unit), t=t_value)
+
+    one_ha = record(1.0, u.hartree)
+    assert _both_ways(one_ha, record(27.211386245981, u.hartree)) == (False, False)
+    assert _both_ways(one_ha, record(27.211386245981, u.electron_volt)) == (
+        True,
+        True,
+    )
+    hot = record(1.0, u.hartree, (300.0, DEGC))
+    assert _both_ways(hot, record(1.0, u.hartree, (573.15, KELVIN))) == (True, True)
+    assert _both_ways(hot, record(1.0, u.hartree, (300.0, KELVIN))) == (
+        False,
+        False,
+    )
+
+
+def test_no_system_equality_is_symmetric_when_a_conversion_rounds() -> None:
+    # Reading the eV side in Ha rounds differently from the reverse.
+    ha = PlainEnergy(
+        n_atoms=1, energy=Energy[float](87.01448475755365, u.hartree), t=None
+    )
+    ev = PlainEnergy(
+        n_atoms=1, energy=Energy[float](2367.7847537328184, u.electron_volt), t=None
+    )
+    found = _both_ways(ha, ev)
+    assert found[0] == found[1]
+
+
+def test_batch_equality_compares_a_system_field_in_its_system(
+    mad_batch: SampleBatch,
+) -> None:
+    two = mad_batch[0:2]
+
+    def energies(magnitude: float, unit: Any) -> SampleBatch:
+        energy = Energy[Array, ASE](np.full(2, magnitude), unit)
+        return dataclasses.replace(two, energy=energy)
+
+    one_ha = energies(1.0, u.hartree)
+    assert _both_ways(one_ha, energies(27.211386245981, u.hartree)) == (False, False)
+    assert _both_ways(one_ha, energies(27.211386245981, u.electron_volt)) == (
+        True,
+        True,
+    )
+
+
+def test_a_display_unit_prints_with_its_own_numbers() -> None:
+    r = AseEnergy(n_atoms=1, energy=Energy[float, ASE](1.0, u.hartree), t=None)
+    assert _part(repr(r), "energy") == "Energy(1.0 Ha, ASE)"
+    assert fields_of(AseEnergy)["energy"].shown(r.energy) == (1.0, "Ha")
+    html = r._repr_html_()
+    energy = re.search(
+        r"<tr><td>energy</td>(?:<td>[^<]*</td>){2}<td>([^<]*)</td>", html
+    )
+    assert energy is not None, html
+    assert energy[1] == "1.0 Ha"
 
 
 def test_quantity_records_survive_pickling() -> None:
