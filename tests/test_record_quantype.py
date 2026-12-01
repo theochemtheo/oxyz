@@ -1157,3 +1157,221 @@ def test_a_name_and_its_class_are_one_union_default() -> None:
     assert energy.unit is u.electron_volt
     with pytest.raises(SchemaError, match=r"AseMolecule \(ase\), FakeCrystal \(Fake\)"):
         bind(AseMolecule | FakeCrystal)
+
+
+class SampleBatch(oxyz.RecordBatch[MadSample]):
+    species: list[str]
+    positions: Length[Array, ASE]
+    forces: Force[Array, ASE]
+    energy: Energy[Array, ASE]
+    cell: Length[Array, ASE]
+    stress: Pressure[Array, ASE]
+
+
+@pytest.fixture(scope="module")
+def mad_batch() -> SampleBatch:
+    return oxyz.read_batch(MAD, record=SampleBatch)
+
+
+def test_generic_and_declared_forms_agree(mad_batch: SampleBatch) -> None:
+    g = oxyz.read_batch(MAD, record=oxyz.RecordBatch[MadSample])
+    d = mad_batch
+    for key in (
+        MadSample.positions,
+        MadSample.forces,
+        MadSample.energy,
+        MadSample.cell,
+        MadSample.stress,
+    ):
+        assert key.name is not None
+        qt.assert_allclose(g[key], d[key.name], rtol=0)
+    assert g["species"] == d.species
+    assert g.present("stress").tolist() == d.present("stress").tolist()
+
+
+def test_batch_rows_equal_the_frame_read(mad_batch: SampleBatch) -> None:
+    recs = oxyz.read(MAD, record=MadSample)
+    assert len(mad_batch) == len(recs) == 201
+    assert all(mad_batch[i] == recs[i] for i in range(201))
+
+
+def test_scalar_becomes_an_array_quantity_and_unboxes_to_a_float(
+    mad_batch: SampleBatch,
+) -> None:
+    d = mad_batch
+    assert isinstance(d.energy, Energy)
+    assert d.energy.shape == (201,)
+    assert d.energy.system is ASE
+    row = d[0].energy
+    assert isinstance(row, Energy)
+    assert row.shape == ()
+    assert isinstance(row.value, float)
+
+
+def test_optional_quantity_is_nan_filled_and_none_per_row(
+    mad_batch: SampleBatch,
+) -> None:
+    d = mad_batch
+    has = d.present(MadSample.stress)
+    assert has.any()
+    assert not has.all()
+    assert d.stress.shape == (201, 3, 3)
+    assert np.isnan(d.stress.value[~has]).all()
+    assert not np.isnan(d.stress.value[has]).any()
+    assert [d[i].stress is None for i in range(201)] == (~has).tolist()
+
+
+def test_slices_are_views_and_gathers_keep_quantities(mad_batch: SampleBatch) -> None:
+    d = mad_batch
+    window = d[10:20]
+    assert isinstance(window.forces, Force)
+    assert np.shares_memory(window.forces.value, d.forces.value)
+    has = d.present("stress")
+    for picked in (d[has], d[::2], d[[3, 1]]):
+        assert isinstance(picked.forces, Force)
+        assert picked.forces.system is ASE
+        assert isinstance(picked.energy, Energy)
+        assert picked.energy.shape == (len(picked),)
+        assert picked.present("stress").tolist() == has[picked.frame_indices].tolist()
+        assert list(picked) == [d[int(i)] for i in picked.frame_indices]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="quantype 0.5.0 unpickles a Unit with a new kind, which no longer "
+    "matches its quantity class",
+)
+def test_quantity_records_and_batches_pickle(mad_batch: SampleBatch) -> None:
+    d = mad_batch
+    assert pickle.loads(pickle.dumps(d)) == d
+    assert pickle.loads(pickle.dumps(d[0])) == d[0]
+
+
+def test_converted_batch(atomic_twin: Path, mad_batch: SampleBatch) -> None:
+    b = oxyz.read_batch(atomic_twin, record=SampleBatch, units="atomic")
+    assert type(b) is SampleBatch
+    assert b.forces.system is ASE
+    assert not np.shares_memory(b.forces.value, mad_batch.forces.value)
+    qt.assert_allclose(b.forces, mad_batch[0:20].forces, rtol=1e-9)
+    qt.assert_allclose(b.energy, mad_batch[0:20].energy, rtol=1e-9)
+
+
+def _frame(comment: str) -> str:
+    return (
+        "1\nProperties=species:S:1:pos:R:3:forces:R:3 energy=-1.5 "
+        f"{comment}\nH 0.0 0.0 0.0 0.1 0.2 0.3\n"
+    )
+
+
+def test_warn_drops_and_empty_batches_keep_quantities(tmp_path: Path) -> None:
+    path = tmp_path / "some_dropped.xyz"
+    stress = 'stress="1 2 3 4 5 6 7 8 9"'
+    path.write_text(_frame(stress) + _frame("stress=abc") + _frame(""))
+    with pytest.warns(oxyz.SchemaWarning, match="stress"):
+        b = oxyz.read_batch(path, record=SampleBatch, conformance="warn")
+    assert b.frame_indices.tolist() == [0, 2]
+    assert isinstance(b.forces, Force)
+    assert b.forces.system is ASE
+    assert b.present("stress").tolist() == [True, False]
+    with pytest.warns(oxyz.SchemaWarning, match="stress"):
+        assert list(b) == oxyz.read(path, record=MadSample, conformance="warn")
+
+    dropped = tmp_path / "all_dropped.xyz"
+    dropped.write_text(_frame("stress=abc") * 2)
+    with pytest.warns(oxyz.SchemaWarning, match="stress"):
+        empty = oxyz.read_batch(dropped, record=SampleBatch, conformance="warn")
+    assert len(empty) == 0
+    for name, kind, shape in (
+        ("positions", Length, (0, 3)),
+        ("forces", Force, (0, 3)),
+        ("energy", Energy, (0,)),
+        ("cell", Length, (0, 3, 3)),
+        ("stress", Pressure, (0, 3, 3)),
+    ):
+        value = empty[name]
+        assert isinstance(value, kind), name
+        assert (value.shape, value.system) == (shape, ASE), name
+    assert list(empty) == []
+
+
+def test_batch_form_mismatch_names_the_field() -> None:
+    with pytest.raises(TypeError, match="energy"):
+
+        class Bad(oxyz.RecordBatch[MadSample]):
+            species: list[str]
+            positions: Length[Array, ASE]
+            forces: Force[Array, ASE]
+            energy: Energy[Array]
+            cell: Length[Array, ASE]
+            stress: Pressure[Array, ASE]
+
+
+class QBase(Record):
+    species: Column[list[str]] = Column()
+    positions: Column[Length[Array, ASE]] = Column("pos", width=3)
+    forces: Column[Force[Array, ASE]] = Column(width=3)
+    energy: Meta[Energy[float, ASE]] = Meta()
+
+
+class QMolecule(QBase): ...
+
+
+class QCrystal(QBase):
+    cell: Cell[Length[Array, ASE]] = Cell()
+    stress: Matrix3[Pressure[Array, ASE] | None] = Matrix3()
+
+
+class QAseMolecule(QBase, units=ASE): ...
+
+
+class QAtomicCrystal(QBase, units="atomic"):
+    cell: Cell[Length[Array, ASE]] = Cell()
+    stress: Matrix3[Pressure[Array, ASE] | None] = Matrix3()
+
+
+def test_union_members_with_quantity_fields() -> None:
+    union = QMolecule | QCrystal
+    recs = oxyz.read(MAD, record=union, units=ASE)
+    kinds = {type(r) for r in recs}
+    assert kinds == {QMolecule, QCrystal}
+    b = oxyz.read_batch(MAD, record=oxyz.RecordBatch[union], units=ASE)
+    assert list(b) == recs
+    assert isinstance(b["forces"], Force)
+    assert b["cell"].system is ASE
+    crystals = b[b.where(QCrystal)]
+    assert all(type(r) is QCrystal for r in crystals)
+    for name, kind in (("forces", Force), ("energy", Energy), ("cell", Length)):
+        assert isinstance(crystals[name], kind), name
+        assert crystals[name].system is ASE, name
+    assert not np.isnan(crystals["cell"].value).any()
+    assert np.isnan(b[b.where(QMolecule)]["cell"].value).all()
+
+
+def test_union_members_with_different_class_defaults(tmp_path: Path) -> None:
+    union = QAseMolecule | QAtomicCrystal
+    for read in (oxyz.read, oxyz.read_batch):
+        target: Any = union if read is oxyz.read else oxyz.RecordBatch[union]
+        with pytest.raises(
+            SchemaError, match=r"QAseMolecule \(ase\), QAtomicCrystal \(atomic\)"
+        ) as e:
+            read(unparseable(tmp_path), record=target)
+        assert e.value.frame_index is None
+    named = oxyz.read_batch(MAD, record=oxyz.RecordBatch[union], units=ASE)
+    plain = oxyz.read_batch(
+        MAD, record=oxyz.RecordBatch[QMolecule | QCrystal], units=ASE
+    )
+    assert named.tags.tolist() == plain.tags.tolist()
+    for name in ("positions", "forces", "energy", "cell", "stress"):
+        qt.assert_allclose(named[name], plain[name], rtol=0)
+
+
+def test_union_members_disagreeing_on_a_declared_unit_are_rejected() -> None:
+    class InHartree(Record):
+        energy: Meta[Energy[float]] = Meta(unit="hartree")
+
+    class InEv(Record):
+        energy: Meta[Energy[float]] = Meta(unit=u.electron_volt)
+        cell: Cell[Array] = Cell()
+
+    with pytest.raises(TypeError, match=r"energy.*in hartree.*in eV"):
+        oxyz.read(MAD, record=InHartree | InEv)

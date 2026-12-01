@@ -249,7 +249,7 @@ def _merge(
 
 def _describe(ft: FieldType, spec: FieldSpec[Any]) -> str:
     optional = ", optional" if ft.optional else ""
-    return f"{ft.signature()}{optional}, fill={spec.fill!r}"
+    return f"{ft.declaration()}{optional}, fill={spec.fill!r}"
 
 
 def _check_unambiguous(
