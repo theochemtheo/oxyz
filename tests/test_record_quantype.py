@@ -1670,3 +1670,16 @@ def test_members_sharing_a_quantity_field_must_share_a_class_default(
     assert (e.value.name, e.value.frame_index) == ("energy", None)
     assert oxyz.RecordBatch[Labelled | other].spec().units is None
     bind(Labelled | other, units="ase")
+
+
+def test_a_failing_conversion_still_renders_the_repr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(self: Any, unit: Any = None) -> Any:
+        raise RuntimeError
+
+    record = oxyz.read(MAD, 150, record=Sample, units=ASE)
+    monkeypatch.setattr(Energy, "magnitude", refuse)
+    text = repr(record)
+    assert ", energy=Energy, " in text
+    assert _part(text, "forces") == f"Force(float64[{record.n_atoms}, 3] eV/Å, ASE)"

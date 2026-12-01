@@ -800,7 +800,7 @@ class RecordBatch[R: Record](FrameLayout, metaclass=RecordBatchMeta):
         atoms = _summary.atom_range(self.n_atoms)
         shown = [f"n_frames={self.n_frames}, total_atoms={self.total_atoms}{atoms}"]
         shown += [
-            f"{name}={field.summarise(getattr(self, name))}"
+            f"{name}={_summary.field_text(field.summarise, getattr(self, name))}"
             for name, field in fields[:limit]
         ]
         if len(fields) > limit:

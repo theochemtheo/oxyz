@@ -815,7 +815,7 @@ class Record(metaclass=RecordMeta):
         fields = cls.__record_fields__
         shown = [f"n_atoms={self.n_atoms}"]
         shown += [
-            f"{name}={field.summarise(getattr(self, name))}"
+            f"{name}={_summary.field_text(field.summarise, getattr(self, name))}"
             for name, field, _ in fields[: _summary._MAX_ENTRIES]  # noqa: SLF001 — shared repr limit
         ]
         elided = len(fields) - _summary._MAX_ENTRIES  # noqa: SLF001 — shared repr limit
