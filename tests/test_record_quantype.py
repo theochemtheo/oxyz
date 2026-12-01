@@ -192,6 +192,27 @@ def test_an_annotated_unit_leaves_a_shared_specifier_alone() -> None:
     assert SHARED.unit is None
 
 
+EV_PER_NM = Force.unit_named("eV/nm")
+
+
+@pytest.mark.parametrize("units", [None, "ase"])
+def test_an_annotated_composed_unit_is_honoured(units: str | None) -> None:
+    class Annotation(Record, units=units):
+        forces: Annotated[Column[Force[Array, ASE]], Column(width=3), EV_PER_NM]
+
+    class Field(Record, units=units):
+        forces: Column[Force[Array, ASE]] = Column(width=3, unit=EV_PER_NM)
+
+    assert type(EV_PER_NM) is not Unit
+    assert Annotation.forces.unit is EV_PER_NM
+    annotated = oxyz.read(MAD, 150, record=Annotation).forces.value
+    np.testing.assert_array_equal(
+        annotated, oxyz.read(MAD, 150, record=Field).forces.value
+    )
+    plain = np.asarray(oxyz.read(MAD, 150).columns["forces"])
+    np.testing.assert_allclose(annotated, plain / 10, rtol=1e-12)
+
+
 def test_every_specifier_takes_a_unit() -> None:
     specs = [
         Column(width=3, unit="eV/Ang"),
