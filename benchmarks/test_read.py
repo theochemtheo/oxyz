@@ -14,10 +14,15 @@ import functools
 import importlib.util
 from pathlib import Path
 
+import numpy as np
+import numpy.typing as npt
 import pytest
 from benchmarks.conftest import MAD_N_FRAMES
+from quantype import Energy, Force, Length, Pressure
+from quantype.systems import ASE
 
 import oxyz
+from oxyz import Cell, Column, Matrix3, Meta, Record, RecordBatch
 
 needs_ase = pytest.mark.skipif(
     importlib.util.find_spec("ase") is None, reason="ase not installed"
@@ -473,6 +478,83 @@ def test_read_all_mad_full(benchmark, read, mad_full):
     frames = run(benchmark, read, mad_full)
     # The frame count doubles as a guard that the file on disk is this dataset.
     assert len(frames) == MAD_N_FRAMES
+
+
+type Array = npt.NDArray[np.float64]
+
+
+class PlainSample(Record):
+    species: Column[list[str]] = Column()
+    positions: Column[Array] = Column("pos", width=3)
+    forces: Column[Array] = Column(width=3)
+    energy: Meta[float] = Meta()
+    cell: Cell[Array] = Cell(fill=0.0)
+    stress: Matrix3[Array | None] = Matrix3()
+
+
+class QuantitySample(Record, units=ASE):
+    species: Column[list[str]] = Column()
+    positions: Column[Length[Array, ASE]] = Column("pos", width=3)
+    forces: Column[Force[Array, ASE]] = Column(width=3)
+    energy: Meta[Energy[float, ASE]] = Meta()
+    cell: Cell[Length[Array, ASE]] = Cell(fill=0.0)
+    stress: Matrix3[Pressure[Array, ASE] | None] = Matrix3()
+
+
+def oxyz_read_records_of(record: type[Record], output: str):
+    @row(output, "records")
+    def read(path: Path) -> list:
+        return oxyz.read(path, record=record)
+
+    return read
+
+
+def oxyz_read_record_batch_of(batch_type: type[RecordBatch], output: str):
+    @row(output, "records")
+    def read(path: Path) -> object:
+        return oxyz.read_batch(path, record=batch_type)
+
+    return read
+
+
+@pytest.mark.benchmark(group="real_data/mad_records", min_rounds=1)
+@pytest.mark.parametrize(
+    "read",
+    [
+        pytest.param(
+            oxyz_read_records_of(PlainSample, "plain record frames"),
+            id="oxyz-plain-record",
+        ),
+        pytest.param(
+            oxyz_read_records_of(QuantitySample, "quantity record frames"),
+            id="oxyz-quantity-record",
+        ),
+    ],
+)
+def test_read_records_mad_full(benchmark, read, mad_full):
+    frames = run(benchmark, read, mad_full)
+    assert len(frames) == MAD_N_FRAMES
+
+
+@pytest.mark.benchmark(group="real_data/mad_records", min_rounds=1)
+@pytest.mark.parametrize(
+    "read",
+    [
+        pytest.param(
+            oxyz_read_record_batch_of(RecordBatch[PlainSample], "plain record batch"),
+            id="oxyz-plain-record-batch",
+        ),
+        pytest.param(
+            oxyz_read_record_batch_of(
+                RecordBatch[QuantitySample], "quantity record batch"
+            ),
+            id="oxyz-quantity-record-batch",
+        ),
+    ],
+)
+def test_read_record_batch_mad_full(benchmark, read, mad_full):
+    batch = run(benchmark, read, mad_full)
+    assert batch.n_frames == MAD_N_FRAMES
 
 
 @pytest.mark.benchmark(group="real_data/mad_scan", min_rounds=1)
