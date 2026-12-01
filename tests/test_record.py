@@ -273,6 +273,22 @@ def test_strict_is_inherited():
     assert (MaceSample.__record_strict__, Record.__record_strict__) == (False, False)
 
 
+def test_class_units_on_a_plain_record_are_validated_only():
+    class S(Record, units="ase"):
+        energy: Meta[float] = Meta()
+
+    class T(S):
+        pass
+
+    assert (S.__record_units__, T.__record_units__) == ("ase", "ase")
+    assert (MaceSample.__record_units__, Record.__record_units__) == (None, None)
+    assert oxyz.read(MAD, 0, record=S).energy == oxyz.read(MAD, 0).metadata["energy"]
+    with pytest.raises(ValueError, match=r"^U: units 'imperial' .*atomistic, ase"):
+        type("U", (Record,), {}, units="imperial")
+    with pytest.raises(TypeError, match=r"^U: units must be"):
+        type("U", (Record,), {}, units=int)
+
+
 def test_unknown_class_keyword_is_rejected():
     with pytest.raises(TypeError, match="takes no keyword arguments"):
         type("X", (Record,), {}, extra="forbid")

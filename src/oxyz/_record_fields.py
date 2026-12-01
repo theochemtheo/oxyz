@@ -131,6 +131,10 @@ class FieldType:
             return column_sig(self.kind, self.width)
         return metadata_sig(self.kind, self.shape)
 
+    def declaration(self) -> str:
+        """Describe the field as declared, for diagnostics: its signature here."""
+        return self.signature()
+
     def takes(self, kind: Kind | None, *, strict: bool) -> bool:
         """Report whether a value of `kind` fits this field.
 
@@ -453,6 +457,12 @@ def field_type(annotation: object, spec: FieldSpec[Any]) -> FieldType:
         )
     (value,) = get_args(annotation)
     value, optional = _strip_none(_bare(value))
+    if _from_quantype(value):
+        from oxyz._record_quantype import quantity_field
+
+        return quantity_field(value, spec, optional=optional)
+    if spec.unit is not None:
+        raise TypeError(f"a unit is given, but {annotation!r} is not a quantity")
     found = _describe(value)
     if found is None or found not in _allowed_forms(spec):
         raise _unsupported(annotation, spec)
@@ -468,6 +478,16 @@ def field_type(annotation: object, spec: FieldSpec[Any]) -> FieldType:
         shape=spec.shape,
         optional=optional,
         layout=spec.layout,
+    )
+
+
+def _from_quantype(value: object) -> bool:
+    modules = (
+        getattr(value, "__module__", None),
+        getattr(get_origin(value), "__module__", None),
+    )
+    return any(
+        isinstance(module, str) and module.startswith("quantype") for module in modules
     )
 
 

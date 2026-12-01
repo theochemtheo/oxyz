@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import types
 from typing import TYPE_CHECKING, Annotated, Any, assert_type
 
 import numpy as np
@@ -202,20 +201,6 @@ def test_unwrap_strips_pep695_alias_and_annotated():
     assert unwrap(Forces) == (Column[Array], (FORCES_SPEC,))
     assert unwrap(Annotated[Forces, "note"]) == (Column[Array], ("note", FORCES_SPEC))
     assert unwrap(Meta[float]) == (Meta[float], ())
-
-
-class _QuantityAlias:
-    """Stands in for a quantype annotation without importing quantype."""
-
-    __module__ = "quantype._units"
-
-
-QUANTITY_FIELD = types.GenericAlias(Meta, (_QuantityAlias(),))
-
-
-def test_quantype_value_without_its_module_is_a_type_error():
-    with pytest.raises(TypeError, match="not a supported field type"):
-        field_type(QUANTITY_FIELD, Meta())
 
 
 @pytest.mark.parametrize(
