@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import shutil
 import subprocess
@@ -276,6 +277,74 @@ BATCH_ERRORS = """\
 class Bad(RecordBatch[int]): pass                                # error
 """
 
+QUANTITIES = """\
+from quantype import Energy, Force, Length, Pressure
+from quantype.systems import ASE
+
+
+class Sample(Record):
+    species: Column[list[str]] = Column()
+    positions: Column[Length[Array, ASE]] = Column("pos", width=3)
+    forces: Column[Force[Array, ASE]] = Column(width=3)
+    energy: Meta[Energy[float, ASE]] = Meta()
+    free: Meta[Energy[float]] = Meta()
+    cell: Cell[Length[Array, ASE]] = Cell(fill=0.0)
+    stress: Matrix3[Pressure[Array, ASE] | None] = Matrix3()
+
+
+class Loose(Record):
+    forces: Column[Force[Array]] = Column(width=3)
+    energy: Meta[Energy[float]] = Meta()
+
+
+type E = Annotated[Meta[Energy[float, ASE]], Meta("energy")]
+
+
+class Aliased(Record):
+    energy: E
+
+
+class SampleBatch(RecordBatch[Sample]):
+    species: list[str]
+    positions: Length[Array, ASE]
+    forces: Force[Array, ASE]
+    energy: Energy[Array, ASE]
+    free: Energy[Array]
+    cell: Length[Array, ASE]
+    stress: Pressure[Array, ASE]
+
+
+recs = oxyz.read(p, record=Sample, units=ASE)
+loose = oxyz.read(p, 0, record=Loose, units=ASE)
+b = oxyz.read_batch(p, record=RecordBatch[Sample], units=ASE)
+typed = oxyz.read_batch(p, record=SampleBatch, units=ASE)
+"""
+
+STACKED = "NDArray[float64]"
+
+QUANTITY_REVEALS = f"""\
+reveal_type(recs[0].forces)        # T: Force[Array, ASE]
+reveal_type(recs[0].stress)        # T: Pressure[Array, ASE] | None
+reveal_type(loose.forces)          # T: Force[Array, NoSystem]
+reveal_type(oxyz.read(p, 0, record=Aliased, units=ASE).energy)  # T: Energy[float, ASE]
+reveal_type(b[Sample.energy])      # T: Energy[{STACKED}, ASE]
+reveal_type(b[Sample.free])        # T: Energy[{STACKED}, NoSystem]
+reveal_type(b[Sample.stress])      # T: Pressure[{STACKED}, ASE]
+reveal_type(b[Sample.forces])      # T: Force[{STACKED}, ASE]
+reveal_type(b[Sample.cell])        # T: Length[{STACKED}, ASE]
+reveal_type(b[Sample.energy] + typed.energy)  # T: Energy[{STACKED}, ASE]
+reveal_type(b[0:2][Sample.energy])  # T: Energy[{STACKED}, ASE]
+reveal_type(b[0].energy)           # T: Energy[float, ASE]
+reveal_type(typed.energy)          # T: Energy[Array, ASE]
+"""
+
+QUANTITY_ERRORS = """\
+loose.forces.value                                               # error
+recs[0].forces + recs[0].positions                               # error
+b[Sample.forces] + b[Sample.positions]                           # error
+n: Energy[Array, ASE] = b[Sample.free]                           # error
+"""
+
 DIAGNOSTIC = re.compile(r"^(?P<path>.+?):(?P<line>\d+):\d+: (?P<message>.+)$")
 
 
@@ -343,3 +412,17 @@ def test_a_union_reads_as_its_members(tmp_path: Path):
 
 def test_a_union_with_a_non_record_is_a_static_error(tmp_path: Path):
     check_fixture(tmp_path, UNIONS + UNION_ERRORS)
+
+
+def check_quantity_fixture(tmp_path: Path, body: str) -> None:
+    if importlib.util.find_spec("quantype") is None:
+        pytest.skip("quantype not installed")
+    check_fixture(tmp_path, QUANTITIES + body)
+
+
+def test_quantity_fields_and_batch_lookups_keep_kind_and_system(tmp_path: Path):
+    check_quantity_fixture(tmp_path, QUANTITY_REVEALS)
+
+
+def test_mixing_kinds_or_systems_is_a_static_error(tmp_path: Path):
+    check_quantity_fixture(tmp_path, QUANTITY_ERRORS)
