@@ -653,6 +653,45 @@ def test_unknown_read_units_raise_before_reading(tmp_path: Path, units: Any) -> 
         oxyz.read(unparseable(tmp_path), record=Sample, units=units)
 
 
+@pytest.mark.parametrize(("units", "twin"), [(ASE, False), ("atomic", True)])
+def test_iread_takes_units_as_read_does(
+    atomic_twin: Path, units: Any, *, twin: bool
+) -> None:
+    path = atomic_twin if twin else MAD
+    expected = oxyz.read(path, record=Sample, units=units)
+    assert list(oxyz.iread(path, record=Sample, units=units)) == expected
+
+
+@pytest.mark.parametrize(("units", "twin"), [(ASE, False), ("atomic", True)])
+def test_iread_batch_takes_units_as_read_batch_does(
+    atomic_twin: Path, units: Any, *, twin: bool
+) -> None:
+    path = atomic_twin if twin else MAD
+    form = oxyz.RecordBatch[Sample]
+    full = oxyz.read_batch(path, record=form, units=units)
+    batches = list(oxyz.iread_batch(path, record=form, units=units, frames_per_batch=8))
+    assert sum(map(len, batches)) == len(full)
+    assert all(b == full[i * 8 : (i + 1) * 8] for i, b in enumerate(batches))
+
+
+@pytest.mark.parametrize(
+    ("record", "units", "error", "pattern"),
+    [
+        (NoUnit, None, SchemaError, "no unit declared"),
+        (Sample, "imperial", ValueError, "'imperial' is not a built-in unit system"),
+    ],
+)
+def test_lazy_reads_raise_unit_errors_from_the_call(
+    tmp_path: Path, record: Any, units: Any, error: type[Exception], pattern: str
+) -> None:
+    path = unparseable(tmp_path)
+    with pytest.raises(error, match=pattern):
+        oxyz.iread(path, record=record, units=units)
+    batch = oxyz.RecordBatch[record]
+    with pytest.raises(error, match=pattern):
+        oxyz.iread_batch(path, record=batch, units=units, frames_per_batch=1)
+
+
 def test_class_default_is_overridden_by_the_read_and_the_schema(
     atomic_twin: Path,
 ) -> None:
