@@ -95,12 +95,14 @@ the file's numbers where no conversion is asked for keeps the common read free
 of copies; offset units are the exception, as quantype cannot store their
 numbers as given.
 
-Wrapping each value costs time per field. On the MAD-1.5 dataset, in the
-`real_data/mad_records` group of `benchmarks/test_read.py`, a frame-by-frame
-read into quantity records took about 1.4 times as long as a read into plain
-records, and about twice as long as a plain `oxyz.read`. A batch read into
-quantity records was within noise of one into plain records, as a batch wraps
-each field once. The documentation therefore recommends batches for bulk
+Wrapping each value costs time per field. The `real_data/mad_records` group of
+`benchmarks/test_read.py` measures it on the MAD-1.5 dataset, selected with
+`-k "records_mad or record_batch_mad"`; add `read_all_mad_full` for a plain
+`oxyz.read` of the same file. In a local run, not among the published results, a
+frame-by-frame read into quantity records took roughly 1.4 times as long as one
+into plain records, and roughly twice as long as the plain read. A batch read
+into quantity records was within noise of one into plain records, as a batch
+wraps each field once. The documentation therefore recommends batches for bulk
 quantity data.
 
 quantype is optional, and the extra only pins its version: a user who annotates
