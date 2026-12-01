@@ -58,6 +58,7 @@ def freeze_spec(
         metadata=tuple(metadata),
         frame=spec.frame,
         mode="project",
+        units=spec.units,
     )
 
 
@@ -103,6 +104,8 @@ def _freeze_columns(
                     required=required,
                     fill=rule.fill,
                     absent=rule.absent,
+                    quantity=rule.quantity,
+                    unit=rule.unit,
                 )
             )
     return out
@@ -166,6 +169,8 @@ def _freeze_metadata(
                     required=required,
                     fill=rule.fill,
                     absent=rule.absent,
+                    quantity=rule.quantity,
+                    unit=rule.unit,
                 )
             )
     return out

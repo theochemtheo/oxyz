@@ -241,6 +241,8 @@ def spec(obj: SchemaSpec) -> str:
             "yes" if r.required else "no",
             *bounds(r),
             "omit" if r.absent == "omit" else "",
+            html.escape(r.quantity or ""),
+            html.escape(r.unit or ""),
         ]
         for r in obj.columns
     ]
@@ -251,16 +253,29 @@ def spec(obj: SchemaSpec) -> str:
             "yes" if r.required else "no",
             *bounds(r),
             "omit" if r.absent == "omit" else "",
+            html.escape(r.quantity or ""),
+            html.escape(r.unit or ""),
         ]
         for r in obj.metadata
     ]
-    header = ["name", "type", "required", "count", "min", "max", "fill", "absent"]
+    header = [
+        "name",
+        "type",
+        "required",
+        "count",
+        "min",
+        "max",
+        "fill",
+        "absent",
+        "quantity",
+        "unit",
+    ]
     frame_line = (
         "" if obj.frame is None else f"<p>frame: {html.escape(repr(obj.frame))}</p>"
     )
     return _page(
         "SchemaSpec",
-        [obj.mode],
+        [obj.mode, *([] if obj.units is None else [f"units: {obj.units}"])],
         frame_line,
         _table("columns", header, columns),
         _table("metadata", header, metadata),

@@ -11,6 +11,7 @@ import importlib
 import importlib.util
 import os
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -162,3 +163,19 @@ def test_tier_environment_is_the_one_ci_declared() -> None:
         "Either the install step drifted from the tier table in this file, or a "
         "dependency group changed what it pulls in."
     )
+
+
+def test_a_schema_with_units_loads_and_reads_without_quantype() -> None:
+    import oxyz
+    from oxyz._schema_spec import SchemaSpec
+
+    data = Path(__file__).parent / "data"
+    with _hidden("oxyz._record_quantype", ("quantype",)):
+        spec = SchemaSpec.from_yaml(
+            "units: ase\nmetadata:\n  energy: {kind: R, quantity: Energy}\n"
+        )
+        energy = oxyz.read(data / "mad_r2scan_sample.extxyz", 0, schema=spec).metadata[
+            "energy"
+        ]
+        assert isinstance(energy, float)
+        assert energy < 0

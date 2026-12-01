@@ -36,6 +36,19 @@ Mode = Literal["validate", "project"]
 # Whether a projection fills an absent optional entry or leaves it out of the frame.
 Absent = Literal["fill", "omit"]
 
+UNIT_SYSTEMS = ("atomistic", "ase", "metal", "real", "si", "cgs", "atomic")
+
+
+def _check_quantity(
+    name: str, kind: Kind, quantity: str | None, unit: str | None
+) -> None:
+    if quantity is not None and kind is not Kind.REAL:
+        raise ValueError(
+            f"rule {name!r} declares quantity {quantity!r} but is not a REAL field"
+        )
+    if unit is not None and quantity is None:
+        raise ValueError(f"rule {name!r} declares unit {unit!r} without a quantity")
+
 
 @dataclass(frozen=True, slots=True)
 class ColumnRule:
@@ -67,6 +80,10 @@ class ColumnRule:
         out of the frame. `"omit"` needs no `fill` and takes precedence over
         one; a batch read cannot mix frames that have the field with frames
         that lack it. No effect on a required rule.
+    quantity
+        Name of the physical quantity the field holds (`"Force"`); REAL only.
+    unit
+        Unit the file stores it in; needs `quantity`.
     """
 
     name: str
@@ -78,6 +95,11 @@ class ColumnRule:
     max: int | None = None
     fill: float | int | bool | str | None = None
     absent: Absent = "fill"
+    quantity: str | None = None
+    unit: str | None = None
+
+    def __post_init__(self) -> None:
+        _check_quantity(self.name, self.kind, self.quantity, self.unit)
 
     def __repr__(self) -> str:
         """Show the fields that differ from their defaults."""
@@ -108,6 +130,10 @@ class MetadataRule:
         See `ColumnRule.fill`.
     absent
         See `ColumnRule.absent`.
+    quantity
+        See `ColumnRule.quantity`.
+    unit
+        See `ColumnRule.unit`.
     """
 
     key: str
@@ -119,6 +145,11 @@ class MetadataRule:
     max: int | None = None
     fill: float | int | bool | str | None = None
     absent: Absent = "fill"
+    quantity: str | None = None
+    unit: str | None = None
+
+    def __post_init__(self) -> None:
+        _check_quantity(self.key, self.kind, self.quantity, self.unit)
 
     def __repr__(self) -> str:
         """Show the fields that differ from their defaults."""
@@ -175,6 +206,8 @@ def _column_rule(name: str, attrs: Mapping[str, Any]) -> ColumnRule:
         max=attrs.get("max"),
         fill=attrs.get("fill"),
         absent=_absent(attrs.get("absent", "fill")),
+        quantity=attrs.get("quantity"),
+        unit=attrs.get("unit"),
     )
 
 
@@ -190,6 +223,8 @@ def _metadata_rule(key: str, attrs: Mapping[str, Any]) -> MetadataRule:
         max=attrs.get("max"),
         fill=attrs.get("fill"),
         absent=_absent(attrs.get("absent", "fill")),
+        quantity=attrs.get("quantity"),
+        unit=attrs.get("unit"),
     )
 
 
@@ -223,12 +258,22 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
     mode
         `"validate"` reports deviations; `"project"` reshapes each frame to the
         declared fields.
+    units
+        Unit system the file's quantities are stored in (`"ase"`), or `None`.
     """
 
     columns: tuple[ColumnRule, ...] = ()
     metadata: tuple[MetadataRule, ...] = ()
     frame: FrameRule | None = None
     mode: Mode = "validate"
+    units: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.units is not None and self.units not in UNIT_SYSTEMS:
+            raise ValueError(
+                f"unknown unit system {self.units!r}; use one of "
+                f"{', '.join(UNIT_SYSTEMS)}"
+            )
 
     def __repr__(self) -> str:
         """Summarise each rule's type in extxyz letters; `?` marks optional."""
@@ -242,9 +287,10 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
         }
         frame = "" if self.frame is None else f", frame={self.frame!r}"
         mode = "" if self.mode == "validate" else f", mode={self.mode!r}"
+        units = "" if self.units is None else f", units={self.units!r}"
         return (
             f"SchemaSpec(columns={_summary.mapping_repr(columns, str)}, "
-            f"metadata={_summary.mapping_repr(metadata, str)}{frame}{mode})"
+            f"metadata={_summary.mapping_repr(metadata, str)}{frame}{mode}{units})"
         )
 
     def _repr_html_(self) -> str:
@@ -298,7 +344,7 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
         ----------
         data
             Mapping with optional `columns`, `metadata`, `frame`, and `mode`
-            keys.
+            and `units` keys.
 
         Returns
         -------
@@ -308,7 +354,8 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
         Raises
         ------
         ValueError
-            If `mode` is not `"validate"` or `"project"`.
+            If `mode` is not `"validate"` or `"project"`, `units` is not a
+            built-in unit system, or a rule's `quantity`/`unit` is invalid.
         """
         columns = tuple(
             _column_rule(name, attrs) for name, attrs in data.get("columns", {}).items()
@@ -323,7 +370,13 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
             raise ValueError(
                 f"unknown schema mode {mode!r}; use 'validate' or 'project'"
             )
-        return cls(columns=columns, metadata=metadata, frame=frame, mode=mode)
+        return cls(
+            columns=columns,
+            metadata=metadata,
+            frame=frame,
+            mode=mode,
+            units=data.get("units"),
+        )
 
     @classmethod
     def from_json(cls, text: str) -> SchemaSpec:
@@ -402,6 +455,8 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
         # Only when non-default, so a validate-mode spec renders without it.
         if self.mode != "validate":
             out["mode"] = self.mode
+        if self.units is not None:
+            out["units"] = self.units
         if self.columns:
             out["columns"] = {rule.name: _column_attrs(rule) for rule in self.columns}
         if self.metadata:
@@ -519,6 +574,10 @@ def _column_attrs(rule: ColumnRule) -> dict[str, Any]:
         attrs["fill"] = rule.fill
     if rule.absent == "omit":
         attrs["absent"] = "omit"
+    if rule.quantity is not None:
+        attrs["quantity"] = rule.quantity
+    if rule.unit is not None:
+        attrs["unit"] = rule.unit
     return attrs
 
 
@@ -536,6 +595,10 @@ def _metadata_attrs(rule: MetadataRule) -> dict[str, Any]:
         attrs["fill"] = rule.fill
     if rule.absent == "omit":
         attrs["absent"] = "omit"
+    if rule.quantity is not None:
+        attrs["quantity"] = rule.quantity
+    if rule.unit is not None:
+        attrs["unit"] = rule.unit
     return attrs
 
 
@@ -579,6 +642,8 @@ def render_yaml(spec: SchemaSpec, notes: Mapping[str, str] | None = None) -> str
     lines: list[str] = []
     if spec.mode != "validate":
         lines.append(f"mode: {spec.mode}")
+    if spec.units is not None:
+        lines.append(f"units: {spec.units}")
 
     def emit(section: str, entries: dict[str, dict[str, Any]]) -> None:
         if not entries:

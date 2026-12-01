@@ -362,3 +362,105 @@ def test_freeze_carries_absent_and_needs_no_fill_for_omit(tmp_path):
     (meta,) = [r for r in frozen.metadata if r.key == "tag"]
     assert (column.required, column.fill, column.absent) == (False, None, "omit")
     assert (meta.required, meta.fill, meta.absent) == (False, None, "omit")
+
+
+def test_units_quantity_and_unit_round_trip() -> None:
+    spec = SchemaSpec(
+        units="ase",
+        columns=(ColumnRule("forces", Kind.REAL, width=3, quantity="Force"),),
+        metadata=(
+            MetadataRule("energy", Kind.REAL, quantity="Energy", unit="hartree"),
+        ),
+    )
+    for back in (
+        SchemaSpec.from_yaml(spec.to_yaml()),
+        SchemaSpec.from_json(spec.to_json()),
+    ):
+        assert back == spec
+    assert spec.to_yaml().splitlines()[0] == "units: ase"
+    assert spec.to_dict()["metadata"]["energy"] == {
+        "kind": "R",
+        "quantity": "Energy",
+        "unit": "hartree",
+    }
+    assert spec.to_dict()["units"] == "ase"
+    assert SchemaSpec().to_dict() == {}
+
+
+def test_units_follow_mode_in_the_yaml() -> None:
+    spec = SchemaSpec(units="si", mode="project")
+    assert spec.to_yaml().splitlines()[:2] == ["mode: project", "units: si"]
+
+
+def test_quantity_needs_a_real_kind() -> None:
+    with pytest.raises(ValueError, match="charge"):
+        ColumnRule("charge", Kind.INT, quantity="Charge")
+    with pytest.raises(ValueError, match="count"):
+        MetadataRule("count", Kind.INT, quantity="Energy")
+
+
+def test_unit_needs_a_quantity() -> None:
+    with pytest.raises(ValueError, match="energy"):
+        MetadataRule("energy", Kind.REAL, unit="eV")
+    with pytest.raises(ValueError, match="forces"):
+        ColumnRule("forces", Kind.REAL, unit="eV/A")
+
+
+def test_unknown_unit_system_lists_the_names() -> None:
+    with pytest.raises(ValueError, match="atomistic"):
+        SchemaSpec(units="imperial")
+    with pytest.raises(ValueError, match="imperial"):
+        SchemaSpec.from_yaml("units: imperial\n")
+    with pytest.raises(ValueError, match="ASE"):
+        SchemaSpec(units="ASE")
+
+
+def test_pattern_rules_carry_quantity_through_rule_for_and_freeze(
+    tmp_path: Path,
+) -> None:
+    f = tmp_path / "q.xyz"
+    f.write_text(
+        "1\nProperties=species:S:1:pos:R:3:d_0:R:1:d_1:R:1 e_a=1.0 e_b=2.0\n"
+        "H 0 0 0 0.1 0.2\n"
+    )
+    spec = SchemaSpec(
+        units="ase",
+        columns=(ColumnRule("d_*", Kind.REAL, quantity="Force", unit="eV/A"),),
+        metadata=(MetadataRule("e_*", Kind.REAL, quantity="Energy"),),
+    )
+    column = spec.rule_for("d_1", "column")
+    meta = spec.rule_for("e_b", "metadata")
+    assert column is not None
+    assert meta is not None
+    assert (column.quantity, column.unit) == ("Force", "eV/A")
+    assert (meta.quantity, meta.unit) == ("Energy", None)
+    frozen = spec.freeze(f)
+    assert frozen.units == "ase"
+    assert {
+        (r.name, r.quantity, r.unit) for r in frozen.columns if r.name != "pos"
+    } >= {
+        ("d_0", "Force", "eV/A"),
+        ("d_1", "Force", "eV/A"),
+    }
+    assert {(r.key, r.quantity, r.unit) for r in frozen.metadata} == {
+        ("e_a", "Energy", None),
+        ("e_b", "Energy", None),
+    }
+
+
+def test_repr_and_html_show_units() -> None:
+    spec = SchemaSpec(
+        units="ase",
+        columns=(ColumnRule("forces", Kind.REAL, width=3, quantity="Force"),),
+        metadata=(
+            MetadataRule("energy", Kind.REAL, quantity="Energy", unit="hartree"),
+        ),
+    )
+    assert repr(spec).endswith(", units='ase')")
+    assert "units" not in repr(SchemaSpec())
+    html = spec._repr_html_()
+    assert "ase" in html
+    assert "<th>quantity</th>" in html
+    assert "<th>unit</th>" in html
+    assert "Force" in html
+    assert "hartree" in html

@@ -267,14 +267,18 @@ def test_spec_tabulates_its_rules_with_unset_fields_blank() -> None:
         "max",
         "fill",
         "absent",
+        "quantity",
+        "unit",
     ]
     assert page.tables["columns"] == [
-        ["pos", "R:3", "yes", "", "", "", "", ""],
-        ["d_*", "R:1", "yes", "5", "", "", "", ""],
-        ["tag", "I:1", "no", "", "", "", "0", ""],
-        ["q", "R:1", "no", "", "", "", "", "omit"],
+        ["pos", "R:3", "yes", "", "", "", "", "", "", ""],
+        ["d_*", "R:1", "yes", "5", "", "", "", "", "", ""],
+        ["tag", "I:1", "no", "", "", "", "0", "", "", ""],
+        ["q", "R:1", "no", "", "", "", "", "omit", "", ""],
     ]
-    assert page.tables["metadata"] == [["Lattice", "R[9]", "no", "", "", "", "", ""]]
+    assert page.tables["metadata"] == [
+        ["Lattice", "R[9]", "no", "", "", "", "", "", "", ""]
+    ]
 
 
 def test_frame_index_tabulates_atom_count_and_volume_statistics() -> None:
