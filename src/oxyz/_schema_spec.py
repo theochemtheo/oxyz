@@ -81,9 +81,13 @@ class ColumnRule:
         one; a batch read cannot mix frames that have the field with frames
         that lack it. No effect on a required rule.
     quantity
-        Name of the physical quantity the field holds (`"Force"`); REAL only.
+        Name of the quantype kind the field holds (`"Force"`); REAL only.
+        A record read of the key as another kind raises `SchemaError`.
     unit
-        Unit the file stores it in; needs `quantity`.
+        Unit the file stores the field in, a name quantype resolves for the
+        kind; needs `quantity`. For a record's quantity field it beats any
+        unit system and must agree with the field's own unit. A plain read,
+        or a plain record field, ignores `quantity` and `unit`.
     """
 
     name: str
@@ -259,7 +263,9 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
         `"validate"` reports deviations; `"project"` reshapes each frame to the
         declared fields.
     units
-        Unit system the file's quantities are stored in (`"ase"`), or `None`.
+        Built-in unit system the file's quantities are stored in (`"ase"`),
+        or `None`. For a record read it must agree with the read's `units=`
+        and replaces the record's class default; a plain read ignores it.
     """
 
     columns: tuple[ColumnRule, ...] = ()

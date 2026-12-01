@@ -74,6 +74,7 @@ read the same key on the same axis.
 | `Meta[NDArray[np.float64]]` (also int64/bool), `Meta[list[str]]` | Fixed vector declared with `shape=(k,)` |
 | `Cell[NDArray[np.float64]]` | `(3, 3)` cell from `Lattice`, lattice vectors in rows |
 | `Matrix3[NDArray[np.float64]]` | `(3, 3)` matrix from a named nine-value metadata entry |
+| `Meta[Energy[float, S]]`, `Column[Force[NDArray[np.float64]]]`, … | A quantype quantity wrapping the float form above; see [physical units](#physical-units) |
 
 Append `| None` **inside** any specifier's value type to make it nullable.
 Only the listed array dtypes are supported; this is not an arbitrary NumPy dtype
@@ -162,6 +163,166 @@ gather copies. `frame_indices` preserves file indices through reordering,
 repetition and dropped frames, whereas integer batch indexing uses batch positions.
 See [batching and streaming](batching-and-streaming.md) for layout and budgets.
 
+## Physical units
+
+An extxyz file carries no units: `energy=-1.0` could be in electronvolts or in
+hartree. A field whose value type is a [quantype](https://pypi.org/project/quantype/)
+quantity, such as `Meta[Energy[float, ASE]]`, is read as that quantity, and the
+read must be told which units the file holds. There is no default convention; a
+quantity field with no declared unit raises `SchemaError` before the file is
+read. The `quantype` extra pins a supported quantype version; oxyz imports
+quantype only for a record that annotates a field with it.
+
+```sh
+pip install "oxyz[quantype]"
+```
+
+```python title="Read one record class from files in different units"
+from quantype import Energy, Force, Length, u
+from quantype.systems import ASE
+
+
+class Labelled(Record, units="ase"):
+    species: Column[list[str]] = Column()
+    positions: Column[Length[Array, ASE]] = Column("pos", width=3)
+    forces: Column[Force[Array, ASE]] = Column(width=3)
+    energy: Meta[Energy[float, ASE]] = Meta()
+
+
+in_ev = Path("labelled-ev.extxyz")
+in_ev.write_text(
+    "2\nProperties=species:S:1:pos:R:3:forces:R:3 energy=-27.211386245981\n"
+    "H 0 0 0 0 0 0.5\nH 0 0 0.74 0 0 -0.5\n"
+)
+in_hartree = Path("labelled-ha.extxyz")
+in_hartree.write_text(
+    "2\nProperties=species:S:1:pos:R:3:forces:R:3 energy=-1.0\n"
+    "H 0 0 0 0 0 0.01\nH 0 0 1.4 0 0 -0.01\n"
+)
+ev = oxyz.read(in_ev, 0, record=Labelled)  # the class default, "ase"
+ha = oxyz.read(in_hartree, 0, record=Labelled, units="atomic")
+assert oxyz.read(in_ev, 0, record=Labelled, units=ASE) == ev
+assert ev.energy.system is ASE and ha.energy.system is ASE
+assert np.isclose(ha.energy.value, ev.energy.value)  # both in eV
+assert ha.energy.magnitude(u.Ha) == -1.0
+assert np.isclose(ha.positions.value[1, 2], 0.7408, atol=1e-4)  # Å
+assert repr(ev.energy) == "Energy(-27.211386245981 eV, ASE)"
+```
+
+### Declare the file's units
+
+Units describe the file, so they are declared where the file is described. A
+unit system covers the whole file, and a field-level unit covers one key that
+differs from it.
+
+| Declaration | Covers | Precedence |
+| --- | --- | --- |
+| `unit=` on `Column`, `Meta`, `Cell` or `Matrix3`; a quantype `Unit` in `Annotated`; `unit:` on a schema rule | One field | Beats any system; several must agree |
+| `units=` on the read; `units:` at the top of a schema | The file | Must agree with each other; replace the class default |
+| `class R(Record, units=...)` | The dataset the record was written for | Used when nothing else names a system; inherited |
+
+A field-level unit is a quantype `Unit` or a name or symbol quantype resolves
+for the field's kind (`"hartree"`, `"Ha/a0"`). A system is a quantype
+`UnitSystem` class or a built-in system's name: `"atomistic"`, `"ase"`,
+`"metal"`, `"real"`, `"si"`, `"cgs"` or `"atomic"`. Names are lowercase and
+case-sensitive; a schema can name only a built-in system. `units=` is accepted
+wherever `record=` is, and on `R.from_frame` and `RecordBatch[R].from_batch`,
+which take no schema: a unit given only in a schema rule cannot reach them.
+`units=` without `record=` raises `ValueError`.
+
+An unknown name, a unit of the wrong kind, disagreeing declarations, or union
+members whose class defaults differ when neither the read nor the schema names a
+system, each raise before the file is opened, naming the field. Once a read
+has bound its record, it does not fail on units.
+
+```python title="Override one field, or keep the file's unit"
+class HartreeEnergy(Record, units="ase"):
+    energy: Meta[Energy[float, ASE]] = Meta(unit="hartree")
+
+
+class AsWritten(Record):
+    energy: Meta[Energy[float]] = Meta()
+
+
+assert oxyz.read(in_hartree, 0, record=HartreeEnergy).energy == ha.energy
+kept = oxyz.read(in_hartree, 0, record=AsWritten, units="atomic")
+assert repr(kept.energy) == "Energy(-1.0 Ha)"
+assert kept.energy.magnitude() == -1.0
+try:
+    oxyz.read(in_hartree, 0, record=AsWritten)
+except oxyz.SchemaError as error:
+    assert error.name == "energy"
+    assert str(error).startswith("AsWritten.energy: no unit declared")
+else:
+    raise AssertionError("a quantity field was read with no unit declared")
+```
+
+Quantities in a schema describe the file. A rule may carry `quantity` (the kind's
+name, `Energy`) and `unit`; the top level may carry `units`. A record field
+declared as a plain `float` ignores them and reads the number as written, and a
+read without a record treats them as documentation. `R.spec()` writes each
+quantity field's `quantity`, its `unit` where the field declares one, and `units`
+from its argument or the class default, so a record can emit the schema its
+dataset ships with:
+
+```python title="Write the dataset's schema from the record"
+written = Labelled.spec()
+assert written.units == "ase"
+assert written["energy"].quantity == "Energy"
+assert written["energy"].unit is None
+assert HartreeEnergy.spec()["energy"].unit == "hartree"
+assert Labelled.spec(units="atomic").units == "atomic"
+```
+
+### What the annotation's system means
+
+The annotation says what the code receives; the declarations say what the file
+holds.
+
+- `Energy[float]` has no system. The quantity keeps the file's unit and wraps
+  the parsed number as it is. Read it with `.magnitude()`, or with
+  `.magnitude(unit)` in another unit.
+- `Energy[float, ASE]` holds its number in that system's unit for the kind,
+  here electronvolts, and `.value` returns it. Where the file's unit is that
+  unit, the parsed value is wrapped as it is; otherwise it is converted. A
+  converted field displays in the system's unit, as an unconverted one does,
+  so two records of one class print alike whatever their files held.
+
+A field wraps the array the reader parsed, without a copy, unless its numbers
+must change. A copy is made for a conversion between differing units, for an
+integer in the file promoted to a float field, and for a unit with an offset
+(`°C`), which quantype stores in another unit. Ownership otherwise follows the
+rest of the record: read-owned arrays are writable, and `from_frame` and
+`from_batch` give read-only arrays.
+
+In a batch, a quantity takes its batch form as other fields do:
+`Energy[float, ASE]` becomes `Energy[NDArray[np.float64], ASE]`, and an
+optional quantity is NaN where a frame lacked it, with `None` in that row.
+
+```python title="Read quantities as a batch"
+labelled = oxyz.read_batch(in_hartree, record=RecordBatch[Labelled], units="atomic")
+energies = labelled[Labelled.energy]
+assert energies.system is ASE and energies.value.shape == (1,)
+assert labelled[0] == ha
+
+
+class LabelledBatch(RecordBatch[Labelled]):
+    species: list[str]
+    positions: Length[Array, ASE]
+    forces: Force[Array, ASE]
+    energy: Energy[Array, ASE]
+
+
+assert oxyz.read_batch(in_ev, record=LabelledBatch).energy.value.tolist() == [
+    ev.energy.value
+]
+```
+
+Building a quantity takes a small, fixed time. A batch builds each quantity
+field once; a frame-by-frame read builds it once per frame. Read bulk quantity
+data with `read_batch` or `iread_batch`, and take individual records from the
+batch where they are needed.
+
 ## Read restrictions and typing boundaries
 
 - `read`/`iread` accept a record class or sibling-record union; batch readers
@@ -190,6 +351,12 @@ See [batching and streaming](batching-and-streaming.md) for layout and budgets.
     `read`/`iread` return types, typed-key batch lookup, declared batch attributes
     and union rows. Generic `RecordBatch[R]` does not expose typed field
     attributes; use `batch[R.field]`. String-name lookup returns `Any`.
+    Typed-key lookup of a quantity field keeps its kind and system:
+    `batch[Sample.energy]` for `Meta[Energy[float, ASE]]` is
+    `Energy[NDArray[np.float64], ASE]`. mypy accepts assigning a no-system
+    field's batch value to a name declared with a system,
+    `n: Energy[Array, ASE] = batch[Sample.free]`, which ty, pyright and
+    pyrefly reject.
     NumPy shape checks remain runtime checks. `ty` may accept an omitted
     default-form constructor field which runtime still requires. Runtime batch
     constructor keywords `present=` and `tags=` are not visible to the checker;
@@ -207,7 +374,9 @@ owners are [`_record.py`](https://github.com/theochemtheo/oxyz/blob/main/src/oxy
 [`_record_bind.py`](https://github.com/theochemtheo/oxyz/blob/main/src/oxyz/_record_bind.py)
 (binding and read plans),
 [`_record_batch.py`](https://github.com/theochemtheo/oxyz/blob/main/src/oxyz/_record_batch.py)
-(batch layout, indexing and masks), and
+(batch layout, indexing and masks),
+[`_record_quantype.py`](https://github.com/theochemtheo/oxyz/blob/main/src/oxyz/_record_quantype.py)
+(quantity fields and unit resolution), and
 [`_frames.py`](https://github.com/theochemtheo/oxyz/blob/main/src/oxyz/_frames.py)/
 [`_batch.py`](https://github.com/theochemtheo/oxyz/blob/main/src/oxyz/_batch.py)
 (reader integration).
@@ -215,7 +384,8 @@ owners are [`_record.py`](https://github.com/theochemtheo/oxyz/blob/main/src/oxy
 Regression owners are
 [`test_record.py`](https://github.com/theochemtheo/oxyz/blob/main/tests/test_record.py),
 [`test_record_fields.py`](https://github.com/theochemtheo/oxyz/blob/main/tests/test_record_fields.py),
-[`test_record_batch.py`](https://github.com/theochemtheo/oxyz/blob/main/tests/test_record_batch.py)
+[`test_record_batch.py`](https://github.com/theochemtheo/oxyz/blob/main/tests/test_record_batch.py),
+[`test_record_quantype.py`](https://github.com/theochemtheo/oxyz/blob/main/tests/test_record_quantype.py)
 and [`test_record_typing.py`](https://github.com/theochemtheo/oxyz/blob/main/tests/test_record_typing.py).
 Runtime examples do not establish static typing claims; retain the typing tests
 when changing these contracts.

@@ -16,6 +16,9 @@ Python API, with NumPy arrays as the native numeric output.
   or project selected fields with explicit fills.
 - **Typed records and unions:** named fields, dense batches, presence masks and
   concrete member types for heterogeneous datasets.
+- **Physical units:** record fields typed as [quantype](https://pypi.org/project/quantype/)
+  quantities, with the file's units declared on the read, in a schema or on the
+  class; see [physical units](https://github.com/theochemtheo/oxyz/blob/main/docs/guides/typed-records.md#physical-units).
 - **Optional scientific targets:** ASE, metatomic and torch-sim converters; local
   compressed files and remote object-storage/Hub reads.
 - **Measured performance:** serial/parallel and reference-reader comparisons,
@@ -29,11 +32,13 @@ pip install "oxyz[ase]"
 pip install "oxyz[metatomic]"
 pip install "oxyz[torch-sim]"
 pip install "oxyz[s3]"
+pip install "oxyz[quantype]"
 ```
 
 The base runtime requires Python ≥3.12, NumPy ≥2 and PyYAML ≥6. Extras add
-`ase.Atoms`, `metatomic.torch.System`, `torch_sim.SimState`, or remote reads
-(including HuggingFace) respectively; optional libraries are imported when used.
+`ase.Atoms`, `metatomic.torch.System`, `torch_sim.SimState`, remote reads
+(including HuggingFace), or quantity record fields respectively; optional
+libraries are imported when used.
 Wheels cover Linux, macOS and Windows, including free-threaded CPython 3.14
 (`3.14t`), on which oxyz leaves the GIL disabled. The support window follows
 [SPEC 0](https://scientific-python.org/specs/spec-0000/).
@@ -99,7 +104,7 @@ the contributor guide.
 | Dense layout, budgets and provenance | [Batching and streaming](https://github.com/theochemtheo/oxyz/blob/main/docs/guides/batching-and-streaming.md) |
 | Encoding, incremental output and restrictions | [Writing](https://github.com/theochemtheo/oxyz/blob/main/docs/guides/writing.md) |
 | Infer, validate, project, omit and freeze | [Schemas and projection](https://github.com/theochemtheo/oxyz/blob/main/docs/guides/schemas-and-projection.md) |
-| Field declarations, binding and typing limits | [Typed records](https://github.com/theochemtheo/oxyz/blob/main/docs/guides/typed-records.md) |
+| Field declarations, binding, physical units and typing limits | [Typed records](https://github.com/theochemtheo/oxyz/blob/main/docs/guides/typed-records.md) |
 | Optional fields, unions, presence and tags | [Mixed datasets](https://github.com/theochemtheo/oxyz/blob/main/docs/guides/mixed-datasets.md) |
 | Compression, archive members, S3 and HuggingFace | [Compressed and remote](https://github.com/theochemtheo/oxyz/blob/main/docs/guides/compressed-and-remote.md) |
 | ASE, metatomic and torch-sim conventions | [Converters](https://github.com/theochemtheo/oxyz/blob/main/docs/guides/converters.md) |

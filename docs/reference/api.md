@@ -70,6 +70,9 @@ infer_schema(path, *, compression="infer", member=None,
   `mode="project"`. With `record`, `schema` checks agreement for declared fields
   and supplies frame constraints; rules for unrelated keys are not applied.
   See [typed records](../guides/typed-records.md) for binding restrictions.
+- `units` names the unit system of a record read's quantity fields: a quantype
+  `UnitSystem` class or a built-in system's lowercase name. It requires
+  `record`; see [physical units](../guides/typed-records.md#physical-units).
 - `iread_batch` requires exactly one batching strategy: `frames_per_batch`,
   `atoms_per_batch`, or `memory_scales_with` plus `max_scaler`. These are budgets,
   not a promise to split an oversized frame. Source seekability restricts which
@@ -115,9 +118,9 @@ explain validation, projection and presence. For heterogeneous input, follow
 | --- | --- |
 | `Schema.to_spec()` | Convert observations into editable rules, not a guarantee about future input |
 | `SchemaSpec.freeze(sample)` | Expand patterns to observed literal keys; projection requires literal rules |
-| `R.spec()` / `RecordBatch[R].spec()` | Project-mode schema; plain reads with it do not preserve record missingness or union identity |
-| `R.from_frame(frame)` | Bind one frame; unchanged arrays become read-only views |
-| `RecordBatch[R].from_batch(batch)` | Single-record conversion; cannot recover per-frame presence from an ordinary batch |
+| `R.spec(units=...)` / `RecordBatch[R].spec(units=...)` | Project-mode schema, with quantities and the unit system written; plain reads with it do not preserve record missingness or union identity |
+| `R.from_frame(frame, units=...)` | Bind one frame; unchanged arrays become read-only views |
+| `RecordBatch[R].from_batch(batch, units=...)` | Single-record conversion; cannot recover per-frame presence from an ordinary batch |
 | `batch[R.field]` / `batch["field"]` | Dense batch-form value; strings are declared field names, not file keys |
 | `batch.present(key)` | Read-only per-frame mask for an optional or member-specific field; other fields are present everywhere |
 | `batch.members` / `batch.tags` | Member classes in declaration order; read-only integer tags index that tuple |

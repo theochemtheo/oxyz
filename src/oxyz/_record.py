@@ -616,8 +616,8 @@ class Record(metaclass=RecordMeta):
         Class keyword, as in `class MaceSample(Record, units="ase")`: the
         unit system the record's dataset is stored in, a built-in system's
         name or a `UnitSystem` class. It is the default for quantity fields
-        whose unit neither the read nor the field declares. Inherited from
-        the base record.
+        whose unit neither the field, the read's `units=` nor the schema's
+        `units` declares. Inherited from the base record.
 
     Raises
     ------
@@ -693,8 +693,9 @@ class Record(metaclass=RecordMeta):
 
         A quantity field's rule carries its `quantity`, and its `unit` where
         the field declares one: a name as given, a `Unit` by its name. The
-        spec's `units` is `units`, else the class default, so the spec
-        describes the dataset's file and a read with it needs no `units=`.
+        spec's `units` is `units`, else the class default. A record read
+        with the spec needs no `units=` when the spec names a system or
+        every quantity field declares its unit.
 
         A plain read with this spec is not a record read. It fills where a
         record has `None`; under `conformance="warn"` it keeps a frame that

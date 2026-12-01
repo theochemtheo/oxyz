@@ -1,0 +1,121 @@
+# Quantity record fields
+
+Status: Accepted.
+
+## Contract
+
+A record field whose value type is a quantype quantity, such as
+`Meta[Energy[float, ASE]]` or `Column[Force[NDArray[np.float64]]]`, is read as
+that quantity. Quantity fields are a family of record fields over the REAL field
+they wrap, not a converter module: they share the record's binding, projection,
+presence and batch machinery, and `Frame`, `Batch`, the plain readers and the
+Rust core are unchanged.
+
+Units are a property of the file. `units=` on a read and `units:` in a schema
+name the file's unit system and must agree. A record class may carry a default
+system, `class R(Record, units=...)`, for the dataset it was written for; it is
+inherited, and either of the other two replaces it. A field-level unit, given as
+`unit=` on the specifier, as a quantype `Unit` in `Annotated` or as `unit:` on a
+schema rule, beats any system; where several are given they must agree. There is
+no default convention: a quantity field with no declared unit raises
+`SchemaError`. Every unit error is raised when the record binds, before the file
+is opened, so a read never fails on units once it has started.
+
+The annotation's system decides conversion. `Kind[V]` keeps the file's unit and
+wraps the parsed value. `Kind[V, S]` holds its numbers in `S`'s unit for the
+kind, converting only where the file's unit differs. A converted field carries
+no display unit of its own: it shows in the system's unit, as an unconverted
+field of the same annotation does. A copy is made only where the numbers change:
+a conversion, an integer promoted to float, or a unit with an offset (`°C`),
+which quantype stores in another unit. Which cast a field uses is chosen at
+binding.
+
+`R.from_frame` and `RecordBatch[R].from_batch` take `units=` but no schema, so a
+unit given only in a schema rule cannot reach them. A union resolves one system
+for the file; members whose class defaults differ raise unless the read or the
+schema names one, and members sharing a quantity key must agree on its declared
+unit. Typed-key lookup of a quantity field, `batch[R.field]`, is typed through
+quantype's per-kind `to_numpy()`, matched by a private protocol in oxyz, so oxyz
+holds no per-kind overloads.
+
+The `quantype` extra only pins a supported version. The core never imports
+quantype: `import oxyz`, plain reads, plain records, `units=` on a plain record
+and loading a schema that carries `quantity`, `unit` or `units` all leave it
+unimported. It is imported when a record annotates a field with it, at which
+point the user has already imported it.
+
+Where the design was otherwise open, these choices hold:
+
+- Schema validation of `quantity`, `unit` and `units` runs when a rule or spec
+  is built, so a spec loaded from a file and one constructed in Python are
+  checked in one place.
+- `R.spec()` writes a declared unit by its name. A custom `Unit` whose name
+  quantype resolves to another unit, or to none, cannot round-trip through a
+  schema file, and `spec()` raises `ValueError` naming the field.
+- A schema rule's `quantity` or `unit` on a key the record declares as a plain
+  field is ignored. The schema describes the file; the record did not ask for a
+  quantity.
+- Unit system names are lowercase and case-sensitive in oxyz, although quantype's
+  own lookup ignores case. The list of built-in names lives in the core, so a
+  schema validates without quantype; a test on the quantype tier pins it to
+  quantype's built-in systems.
+- `units=` on a record without quantity fields is checked without importing
+  quantype: a name against the built-in list, a class by its module and its
+  bases' names. It then has no effect.
+- Unit resolution is one function, used by binding and by `from_frame` and
+  `from_batch`, and cached per record or union, `units` and schema, as binding
+  is.
+
+## Rationale and trade-offs
+
+An extxyz file states numbers, not units, and datasets differ: one stores
+electronvolts and ångström, another hartree and bohr. Declaring the units beside
+the file, rather than in the record, lets one record class read both, and the
+class default covers the common case of a record written for one dataset.
+Refusing to guess a convention costs a declaration per dataset but prevents a
+silent factor of 27 in an energy.
+
+Keeping quantities inside records, rather than as a converter over frames, means
+the record's static types carry the kind and system through reads, rows and
+batches, and that presence, fills, unions and selections need no second
+implementation. The cost is a wider field interface: the quantity field
+overrides the REAL field's casts, checks, equality and display, and must keep
+pace with any change to them.
+
+Showing a converted field in the system's unit, with no display unit of its own,
+means two records of one class print alike whatever their files held. Keeping
+the file's numbers where no conversion is asked for keeps the common read free
+of copies; offset units are the exception, as quantype cannot store their
+numbers as given.
+
+Wrapping each value costs time per field. On the MAD-1.5 dataset, in the
+`real_data/mad_records` group of `benchmarks/test_read.py`, a frame-by-frame
+read into quantity records took about 1.4 times as long as a read into plain
+records, and about twice as long as a plain `oxyz.read`. A batch read into
+quantity records was within noise of one into plain records, as a batch wraps
+each field once. The documentation therefore recommends batches for bulk
+quantity data.
+
+quantype is optional, and the extra only pins its version: a user who annotates
+a field with quantype has installed and imported it already.
+
+## Evidence
+
+- [`_record_quantype.py`](https://github.com/theochemtheo/oxyz/blob/main/src/oxyz/_record_quantype.py)
+  owns quantity fields, unit and system resolution and the version check.
+- [`_record.py`](https://github.com/theochemtheo/oxyz/blob/main/src/oxyz/_record.py),
+  [`_record_bind.py`](https://github.com/theochemtheo/oxyz/blob/main/src/oxyz/_record_bind.py)
+  and [`_schema_spec.py`](https://github.com/theochemtheo/oxyz/blob/main/src/oxyz/_schema_spec.py)
+  own declarations, binding and the schema's `quantity`, `unit` and `units`.
+- [`test_record_quantype.py`](https://github.com/theochemtheo/oxyz/blob/main/tests/test_record_quantype.py)
+  checks fields against quantities built by quantype, copies, resolution order
+  and errors, batches and unions.
+- [`test_optional_deps.py`](https://github.com/theochemtheo/oxyz/blob/main/tests/test_optional_deps.py)
+  and [`test_record_typing.py`](https://github.com/theochemtheo/oxyz/blob/main/tests/test_record_typing.py)
+  guard the lazy import and the static types.
+- [`benchmarks/test_read.py`](https://github.com/theochemtheo/oxyz/blob/main/benchmarks/test_read.py)
+  holds the record and quantity-record reads.
+
+See [typed records and unions](typed-records-and-unions.md) for the record
+contract these fields extend, and
+[optional output targets](optional-output-targets.md) for the extras convention.
