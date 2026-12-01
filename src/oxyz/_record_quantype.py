@@ -377,6 +377,60 @@ def resolve_fields(
     return tuple(resolved)
 
 
+def describe_quantities(
+    spec: SchemaSpec,
+    fields: _Fields,
+    *,
+    units: str | type[UnitSystem] | None,
+    name: str,
+    union: bool,
+) -> SchemaSpec:
+    """Return `spec` with each quantity field's kind and declared unit on its rule.
+
+    `units`, already checked, is written as its built-in system's name.
+    Raises `ValueError` for a system that is not built in, and, naming the
+    field, for a declared `Unit` that its name does not give back.
+    """
+    described: dict[tuple[str, str], tuple[str, str | None]] = {}
+    for field_name, field, key in fields:
+        if isinstance(field, QuantityField):
+            assert key.key is not None  # noqa: S101 — type-narrowing only
+            where = f"{field_name} (in {name})" if union else f"{name}.{field_name}"
+            kind = field._kind()  # noqa: SLF001 — same module
+            described[field.axis, key.key] = (kind.__name__, _written(field, where))
+
+    def rule[R: (ColumnRule, MetadataRule)](rule: R, axis: str, key: str) -> R:
+        found = described.get((axis, key))
+        if found is None:
+            return rule
+        quantity, unit = found
+        return dataclasses.replace(rule, quantity=quantity, unit=unit)
+
+    return dataclasses.replace(
+        spec,
+        columns=tuple(rule(c, "column", c.name) for c in spec.columns),
+        metadata=tuple(rule(m, "metadata", m.key) for m in spec.metadata),
+        units=None if units is None else system_name(resolve_system(units)),
+    )
+
+
+def _written(field: QuantityField, where: str) -> str | None:
+    """Return the field's declared unit as a schema writes it: a `Unit` by name."""
+    declared = field.declared
+    if not isinstance(declared, Unit):
+        return declared
+    try:
+        named = resolve_unit(declared.name, field._kind())  # noqa: SLF001 — same module
+    except ValueError as error:
+        raise ValueError(f"{where}: {error}") from error
+    if named != declared:
+        raise ValueError(
+            f"{where}: unit {declared.name!r} names {named.symbol} in quantype, "
+            f"not the declared {declared.symbol}, so a schema cannot carry it"
+        )
+    return declared.name
+
+
 class _Unresolved(Exception):  # noqa: N818 — re-raised as a SchemaError
     pass
 

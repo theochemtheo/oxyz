@@ -306,6 +306,29 @@ def test_read_units_on_a_plain_record_are_validated_only(tmp_path):
         oxyz.read(MAD, 0, units="ase")  # ty: ignore[no-matching-overload]
 
 
+def test_units_on_a_plain_records_constructors_and_spec_are_validated_only():
+    class S(Record):
+        energy: Meta[float] = Meta()
+
+    class Named(S, units="atomic"): ...
+
+    frame = oxyz.read(MAD, 0)
+    assert S.from_frame(frame, units="ase") == S.from_frame(frame)
+    batch = oxyz.read_batch(MAD, slice(0, 3), schema=S.spec())
+    plain = oxyz.RecordBatch[S].from_batch(batch)
+    assert oxyz.RecordBatch[S].from_batch(batch, units="atomic") == plain
+    assert S.spec(units="ase") == dataclasses.replace(S.spec(), units="ase")
+    assert oxyz.RecordBatch[S].spec(units="ase").units == "ase"
+    assert (S.spec().units, Named.spec().units) == (None, "atomic")
+    assert Named.spec(units="ase").units == "ase"
+    with pytest.raises(ValueError, match=r"^units 'ASE' .*atomistic, ase"):
+        S.from_frame(frame, units="ASE")
+    with pytest.raises(TypeError, match=r"^units must be"):
+        oxyz.RecordBatch[S].from_batch(batch, units=int)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(ValueError, match=r"^units 'imperial'"):
+        S.spec(units="imperial")
+
+
 class _LookalikeUnit:
     """A class named like quantype's `Unit`, from a package that is not quantype."""
 

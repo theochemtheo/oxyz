@@ -42,14 +42,18 @@ from oxyz._record import (
     Meta,
     Record,
     _namespace_annotations,
+    check_units,
+    described_spec,
     resolve_hints,
+    resolved_fields,
     slotted_dataclass,
-    spec_of,
 )
 from oxyz._record_union import UnionPlan, members_of, union_plan
 from oxyz._schema_spec import SchemaSpec
 
 if TYPE_CHECKING:
+    from quantype.systems import UnitSystem
+
     from oxyz import _record_fields
 else:
     _record_fields = Deferred("oxyz._record_fields")
@@ -456,18 +460,24 @@ class RecordBatch[R: Record](FrameLayout, metaclass=RecordBatchMeta):
         return layout
 
     @classmethod
-    def spec(cls) -> SchemaSpec:
+    def spec(cls, *, units: str | type[UnitSystem] | None = None) -> SchemaSpec:
         """Return the project-mode `SchemaSpec` of the batch's record, as `R.spec()`.
 
         Call it on `RecordBatch[R]` or a declared batch class. For a union,
         a key every member requires is required, and every other key is
-        optional.
+        optional, and the class default is written only where every member
+        has the same one.
         """
         union = cls._record_layout().union
-        return spec_of(union.fields, union)
+        if units is None:
+            defaults = set(union.units)
+            units = defaults.pop() if len(defaults) == 1 else None
+        return described_spec(union.name, union.fields, union, units)
 
     @classmethod
-    def from_batch(cls, batch: Batch) -> Self:
+    def from_batch(
+        cls, batch: Batch, *, units: str | type[UnitSystem] | None = None
+    ) -> Self:
         """Build a record batch from a `Batch`, checking it against the record's fields.
 
         Call it on `RecordBatch[R]`, which gives an instance of the class
@@ -480,6 +490,8 @@ class RecordBatch[R: Record](FrameLayout, metaclass=RecordBatchMeta):
         the record is `strict`. A field declared with `fill=` and absent
         from the batch takes the fill in every frame.
 
+        `units` is the batch's unit system, as on `R.from_frame`.
+
         A plain `Batch` records no presence, so an `X | None` field is
         present in every frame when the batch has its key, and absent from
         every frame when it does not: its value is then the fill (NaN for a
@@ -488,18 +500,21 @@ class RecordBatch[R: Record](FrameLayout, metaclass=RecordBatchMeta):
         Arrays in the result are read-only. Those taken unchanged from the
         batch, `offsets` and `frame_indices` included, are views of its
         arrays, so a later write to the batch shows through; call `.copy()`
-        on a field for an independent array. String lists are copied.
+        on a field for an independent array. A quantity converted to its
+        field's system holds a copy. String lists are copied.
 
         Raises
         ------
         oxyz.SchemaError
             A required key is absent, an optional key of a kind other than
-            float is absent and has no `fill=`, or a value has the wrong
-            kind, dtype, row count, width or shape. `name` is the key and
-            `frame_index` is `None`.
+            float is absent and has no `fill=`, a value has the wrong kind,
+            dtype, row count, width or shape, or a quantity field's unit
+            cannot be resolved. `name` is the key and `frame_index` is
+            `None`.
         TypeError, ValueError
             The batch's `offsets` or `frame_indices` do not describe a batch,
-            or, `TypeError`, the class is a union's.
+            `units` does not name a unit system, or, `TypeError`, the class
+            is a union's.
         """
         from oxyz._record_fields import batch_value
         from oxyz._schema_match import SchemaError
@@ -511,16 +526,19 @@ class RecordBatch[R: Record](FrameLayout, metaclass=RecordBatchMeta):
                 f"{name} is a union batch; from_batch takes a single record's "
                 "batch. Read with read_batch(record=...) instead"
             )
+        if units is not None:
+            check_units(units)
         strict = record.__record_strict__
         n_frames = _check_layout(name, batch.offsets, batch.frame_indices)
         total_atoms = batch.total_atoms
         values: dict[str, object] = {}
         present: dict[str, npt.NDArray[np.bool_]] = {}
-        for field, ft, key in record.__record_fields__:
+        for field, ft, batched, key in _batch_fields(record, units):
             on_atoms = ft.axis == "column"
             try:
                 values[field], found = batch_value(
                     ft,
+                    batched,
                     key,
                     batch.columns if on_atoms else batch.metadata,
                     rows=total_atoms if on_atoms else n_frames,
@@ -787,6 +805,17 @@ class RecordBatch[R: Record](FrameLayout, metaclass=RecordBatchMeta):
         return _rebuild, (target, state)
 
 
+@functools.lru_cache(maxsize=64)
+def _batch_fields(
+    record: type[Record], units: str | type[UnitSystem] | None
+) -> tuple[tuple[str, FieldType, FieldType, FieldSpec[Any]], ...]:
+    """Return `record`'s resolved fields, each beside its batch form."""
+    return tuple(
+        (name, field, field.batched(), key)
+        for name, field, key in resolved_fields(record, units)
+    )
+
+
 def _check_layout(name: str, offsets: object, frame_indices: object) -> int:
     """Raise unless `offsets` and `frame_indices` describe a batch; its `n_frames`."""
     if not isinstance(offsets, np.ndarray) or offsets.dtype.kind not in "iu":
@@ -827,11 +856,15 @@ def _alias_class() -> type | None:
             def __call__(self, *args: Any, **kwargs: Any) -> RecordBatch[Any]:  # noqa: ANN401 — forwarded to the batch class as given
                 return batch_class(self)(*args, **kwargs)
 
-            def from_batch(self, batch: Batch) -> RecordBatch[Any]:
-                return batch_class(self).from_batch(batch)
+            def from_batch(
+                self, batch: Batch, *, units: str | type[UnitSystem] | None = None
+            ) -> RecordBatch[Any]:
+                return batch_class(self).from_batch(batch, units=units)
 
-            def spec(self) -> SchemaSpec:
-                return batch_class(self).spec()
+            def spec(
+                self, *, units: str | type[UnitSystem] | None = None
+            ) -> SchemaSpec:
+                return batch_class(self).spec(units=units)
 
     except Exception:  # noqa: BLE001 — a private base that may change; the plain alias still reads
         return None

@@ -328,6 +328,7 @@ def field_value(
 
 def batch_value(
     field: FieldType,
+    batched: FieldType,
     spec: FieldSpec[Any],
     stored: Mapping[str, object],
     *,
@@ -336,7 +337,8 @@ def batch_value(
 ) -> tuple[object, bool]:
     """Look a field's key up in a plain batch's `stored` values and cast it.
 
-    Returns the batch-form value, read-only, and whether the key was there.
+    `batched` is `field.batched()`. Returns the batch-form value, read-only,
+    and whether the key was there.
     An absent key gives the field's fill over `rows` rows, NaN for an
     optional REAL field declared without one. A stored value must have the
     field's kind, an integer satisfying a REAL field unless `strict`, its
@@ -345,7 +347,6 @@ def batch_value(
     """
     key = spec.key
     assert key is not None  # noqa: S101 — type-narrowing only
-    batched = field.batched()
     where = f"{field.axis} {key!r}"
     if key not in stored:
         fill = field.batch_fill(spec.fill)

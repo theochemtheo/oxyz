@@ -6,6 +6,7 @@ __lazy_modules__ = ["collections.abc", "oxyz._schema_spec"]
 
 import copy
 import dataclasses
+import functools
 import sys
 import typing
 from collections.abc import Mapping
@@ -668,7 +669,7 @@ class Record(metaclass=RecordMeta):
         return record
 
     @classmethod
-    def spec(cls) -> SchemaSpec:
+    def spec(cls, *, units: str | type[UnitSystem] | None = None) -> SchemaSpec:
         """Return the project-mode `SchemaSpec` that describes this record's fields.
 
         One rule per field, in declaration order: a field that is neither
@@ -678,16 +679,36 @@ class Record(metaclass=RecordMeta):
         without a fill has `absent="omit"`. The record's `strict` setting is
         not part of the spec.
 
+        A quantity field's rule carries its `quantity`, and its `unit` where
+        the field declares one: a name as given, a `Unit` by its name. The
+        spec's `units` is `units`, else the class default, so the spec
+        describes the dataset's file and a read with it needs no `units=`.
+        For a record without quantity fields, `units` is checked but written
+        only when it is a name.
+
         A plain read with this spec is not a record read. It fills where a
         record has `None`; under `conformance="warn"` it keeps a frame that
         lacks a required float field, filled with NaN, where a record read
         drops it; and a batch read with it raises when frames differ in an
         omitted field.
+
+        Raises
+        ------
+        ValueError
+            `units`, or the class default, is not a built-in system, by name
+            or, for a record with quantity fields, as a class; or, naming
+            the field, a declared `Unit` whose name gives another unit of
+            its kind, or none.
+        TypeError
+            `units` is neither a name nor a `UnitSystem` subclass.
         """
-        return spec_of(cls.__record_fields__)
+        written = cls.__record_units__ if units is None else units
+        return described_spec(cls.__name__, cls.__record_fields__, None, written)
 
     @classmethod
-    def from_frame(cls, frame: Frame) -> Self:
+    def from_frame(
+        cls, frame: Frame, *, units: str | type[UnitSystem] | None = None
+    ) -> Self:
         """Build a record from a frame, checking it against the record's fields.
 
         Each field's key is looked up in the frame's columns or metadata. An
@@ -695,26 +716,35 @@ class Record(metaclass=RecordMeta):
         field declared with `fill=`. An integer value is accepted for a
         float field, and converted, unless the record is `strict`.
 
+        `units` is the frame's unit system, as on `oxyz.read`: a quantity
+        field takes its own unit, else this system's, else the class
+        default's. A record without quantity fields checks it and ignores it.
+
         Arrays in the record are read-only. Those taken unchanged from the
         frame are views of its arrays, so a later write to the frame shows
         through the record; call `.copy()` on a field for an independent
-        array. String lists are copied.
+        array. A quantity converted to its field's system holds a copy.
+        String lists are copied.
 
         Raises
         ------
         oxyz.SchemaError
-            A required key is absent, or a value has the wrong kind, dtype,
-            width or shape. `name` is the key and `frame_index` is `None`.
+            A required key is absent, a value has the wrong kind, dtype,
+            width or shape, or a quantity field's unit cannot be resolved.
+            `name` is the key and `frame_index` is `None`.
         TypeError, ValueError
-            The frame's `n_atoms` is not a non-negative integer.
+            The frame's `n_atoms` is not a non-negative integer, or `units`
+            does not name a unit system.
         """
         from oxyz._record_fields import field_value
         from oxyz._schema_match import SchemaError
 
+        if units is not None:
+            check_units(units)
         strict = cls.__record_strict__
         _check_n_atoms(cls.__name__, frame.n_atoms)
         values: dict[str, object] = {"n_atoms": frame.n_atoms}
-        for name, field, key in cls.__record_fields__:
+        for name, field, key in resolved_fields(cls, units):
             stored = frame.columns if field.axis == "column" else frame.metadata
             try:
                 values[name] = field_value(
@@ -818,3 +848,51 @@ def spec_of(
             )
             metadata.append(rule)
     return SchemaSpec(columns=tuple(columns), metadata=tuple(metadata), mode="project")
+
+
+@functools.lru_cache(maxsize=64)
+def resolved_fields(
+    record: type[Record], units: str | type[UnitSystem] | None
+) -> tuple[tuple[str, FieldType, FieldSpec[Any]], ...]:
+    """Return `record`'s fields with each quantity field's unit resolved.
+
+    The unit comes from the field, else `units`, else the class default, as
+    `resolve_fields` describes; a record without quantity fields gets its
+    fields as declared. `units` is already checked.
+    """
+    fields = record.__record_fields__
+    if not any(field.has_unit for _, field, _ in fields):
+        return fields
+    from oxyz._record_quantype import resolve_fields
+
+    return resolve_fields(
+        fields,
+        units=units,
+        schema=None,
+        defaults=((record, record.__record_units__),),
+        name=record.__name__,
+    )
+
+
+def described_spec(
+    name: str,
+    fields: tuple[tuple[str, FieldType, FieldSpec[Any]], ...],
+    union: UnionPlan | None,
+    units: str | type[UnitSystem] | None,
+) -> SchemaSpec:
+    """Return `spec_of`'s spec, with quantities, declared units and `units` written.
+
+    Without quantity fields, quantype is not imported, and a `units` class
+    is checked but not written. `name` names the record or union in errors.
+    """
+    if units is not None:
+        check_units(units)
+    spec = spec_of(fields, union)
+    if any(field.has_unit for _, field, _ in fields):
+        from oxyz._record_quantype import describe_quantities
+
+        members = 1 if union is None else len(union.members)
+        return describe_quantities(
+            spec, fields, units=units, name=name, union=members > 1
+        )
+    return dataclasses.replace(spec, units=units if isinstance(units, str) else None)

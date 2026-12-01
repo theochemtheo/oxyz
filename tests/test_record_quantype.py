@@ -17,7 +17,7 @@ from quantype import (
     Length,
     Pressure,
     Temperature,
-    Unit,  # noqa: F401 — named in DEFINITION_ERRORS
+    Unit,
     u,
 )
 from quantype import testing as qt
@@ -935,3 +935,175 @@ def test_batch_rows_are_the_frame_records() -> None:
     assert batch["energy"].system is ASE
     assert type(batch[0].energy.value) is float
     assert list(batch) == records
+
+
+def test_from_frame_with_units_equals_the_read() -> None:
+    assert Sample.from_frame(oxyz.read(MAD, 150), units=ASE) == oxyz.read(
+        MAD, 150, record=Sample, units=ASE
+    )
+    assert MadSample.from_frame(oxyz.read(MAD, 150)) == oxyz.read(
+        MAD, 150, record=MadSample
+    )
+
+
+def test_from_frame_values_are_read_only_views_or_copies(atomic_twin: Path) -> None:
+    frame = oxyz.read(MAD, 0)
+    r = MadSample.from_frame(frame)
+    assert np.shares_memory(r.forces.value, frame.columns["forces"])
+    assert not r.forces.value.flags.writeable
+    twin = oxyz.read(atomic_twin, 0)
+    converted = MadSample.from_frame(twin, units="atomic")
+    assert converted == oxyz.read(atomic_twin, 0, record=MadSample, units="atomic")
+    assert not np.shares_memory(converted.forces.value, twin.columns["forces"])
+    assert not converted.forces.value.flags.writeable
+
+
+def test_from_frame_without_units_raises_for_a_quantity_field() -> None:
+    with pytest.raises(SchemaError, match=r"Sample\.positions: no unit") as e:
+        Sample.from_frame(oxyz.read(MAD, 0))
+    assert (e.value.name, e.value.frame_index) == ("pos", None)
+
+
+def test_from_frame_needs_no_units_when_every_field_declares_its_unit() -> None:
+    class Declared(Record):
+        forces: Column[Force[Array, ASE]] = Column(width=3, unit="eV/Å")
+        energy: Meta[Energy[float]] = Meta(unit=u.electron_volt)
+
+    frame = oxyz.read(MAD, 0)
+    r = Declared.from_frame(frame)
+    assert r.forces.system is ASE
+    np.testing.assert_array_equal(r.forces.value, frame.columns["forces"])
+    assert r.energy.unit is u.electron_volt
+    assert r.energy.magnitude() == frame.metadata["energy"]
+
+
+def test_from_frame_resolution_errors_name_the_key() -> None:
+    with pytest.raises(SchemaError, match=r"Typo\.energy: .*'hartre'") as e:
+        Typo.from_frame(oxyz.read(MAD, 0))
+    assert e.value.name == "energy"
+
+
+def test_from_frame_still_checks_frames() -> None:
+    frame = oxyz.read(MAD, 0)
+    columns = dict(frame.columns)
+    columns["forces"] = np.asarray(columns["forces"])[:, :2].copy()
+    narrow = oxyz.Frame(frame.n_atoms, columns, frame.metadata)
+    with pytest.raises(SchemaError, match=r"^MadSample: column 'forces'") as e:
+        MadSample.from_frame(narrow)
+    assert (e.value.name, e.value.frame_index) == ("forces", None)
+
+
+@pytest.mark.parametrize("units", ["ASE", "imperial", u.hartree, NoSystem])
+def test_from_frame_rejects_what_is_not_a_system(units: Any) -> None:
+    error = ValueError if isinstance(units, str) else TypeError
+    with pytest.raises(error, match="units"):
+        Sample.from_frame(oxyz.read(MAD, 0), units=units)
+
+
+def test_from_batch_with_units_equals_read_batch(atomic_twin: Path) -> None:
+    # A plain batch has no presence, so every frame here has the optional stress.
+    stressed = slice(148, 174)
+    batch = oxyz.read_batch(MAD, stressed, schema=Sample.spec())
+    expected = oxyz.read_batch(
+        MAD, stressed, record=oxyz.RecordBatch[Sample], units=ASE
+    )
+    assert oxyz.RecordBatch[Sample].from_batch(batch, units=ASE) == expected
+    assert oxyz.RecordBatch[MadSample].from_batch(batch) == oxyz.read_batch(
+        MAD, stressed, record=oxyz.RecordBatch[MadSample]
+    )
+    converted = oxyz.RecordBatch[MadSample].from_batch(
+        oxyz.read_batch(atomic_twin, schema=Sample.spec()), units="atomic"
+    )
+    read = oxyz.read_batch(
+        atomic_twin, record=oxyz.RecordBatch[MadSample], units="atomic"
+    )
+    for name in ("positions", "forces", "energy", "cell"):
+        qt.assert_allclose(converted[name], read[name], rtol=0)
+    assert not converted["forces"].value.flags.writeable
+    with pytest.raises(SchemaError, match=r"positions: no unit") as e:
+        oxyz.RecordBatch[Sample].from_batch(batch)
+    assert e.value.name == "pos"
+
+
+def test_from_batch_chooses_each_cast_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Fresh(Record):
+        forces: Column[Force[Array]] = Column(width=3)
+
+    probes: list[object] = []
+    from_magnitude = Force.from_magnitude
+
+    def counted(raw: Any, unit: Any) -> Any:
+        if isinstance(raw, np.ndarray) and raw.ndim == 0:
+            probes.append(unit)
+        return from_magnitude(raw, unit)
+
+    monkeypatch.setattr(Force, "from_magnitude", counted)
+    batch = oxyz.read_batch(MAD, slice(0, 4), schema=Sample.spec())
+    oxyz.RecordBatch[Fresh].from_batch(batch, units="ase")
+    chosen = len(probes)
+    oxyz.RecordBatch[Fresh].from_batch(batch, units="ase")
+    assert len(probes) == chosen
+
+
+def test_spec_writes_quantity_declared_units_and_the_class_default() -> None:
+    spec = Sample.spec()
+    forces = spec.rule_for("forces", "column")
+    assert forces is not None
+    assert (forces.quantity, forces.unit) == ("Force", None)
+    species = spec.rule_for("species", "column")
+    assert species is not None
+    assert species.quantity is None
+    assert spec.units is None
+    assert MadSample.spec().units == "ase"
+    assert oxyz.RecordBatch[MadSample].spec() == MadSample.spec()
+
+    class H(Record):
+        e: Meta[Energy[float, ASE]] = Meta("energy", unit=u.hartree)
+        f: Column[Force[Array]] = Column("forces", width=3, unit="Ha/a0")
+
+    energy = H.spec().rule_for("energy", "metadata")
+    assert energy is not None
+    assert (energy.quantity, energy.unit) == ("Energy", "hartree")
+    written = H.spec().rule_for("forces", "column")
+    assert written is not None
+    assert written.unit == "Ha/a0"
+
+
+def test_spec_units_name_and_class_agree_and_read_the_file() -> None:
+    assert Sample.spec(units=ASE) == Sample.spec(units="ase")
+    assert MadSample.spec(units="atomic").units == "atomic"
+    assert oxyz.RecordBatch[Sample].spec(units=ASE) == Sample.spec(units="ase")
+    shipped = SchemaSpec.from_yaml(Sample.spec(units=ASE).to_yaml())
+    assert shipped == Sample.spec(units="ase")
+    assert oxyz.read(MAD, record=Sample, schema=shipped) == oxyz.read(
+        MAD, record=Sample, units=ASE
+    )
+
+
+def test_spec_rejects_a_custom_system() -> None:
+    with pytest.raises(ValueError, match="'mine' is not built in"):
+        Sample.spec(units=MySystem)
+
+    class Mine(Sample, units=MySystem): ...
+
+    with pytest.raises(ValueError, match="'mine' is not built in"):
+        Mine.spec()
+    assert Mine.spec(units="ase").units == "ase"
+    with pytest.raises(ValueError, match="units"):
+        Sample.spec(units="ASE")
+    with pytest.raises(TypeError, match="units"):
+        Sample.spec(units=NoSystem)  # ty: ignore[invalid-argument-type]
+
+
+def test_spec_rejects_a_unit_its_name_does_not_give_back() -> None:
+    class Custom(Record):
+        e: Meta[Energy[float]] = Meta("energy", unit=Unit("hartree", "Energy", 2.0))
+
+    with pytest.raises(ValueError, match=r"^Custom\.e: unit 'hartree'"):
+        Custom.spec()
+
+    class Unnamed(Record):
+        e: Meta[Energy[float]] = Meta("energy", unit=Unit("mine", "Energy", 2.0))
+
+    with pytest.raises(ValueError, match=r"^Unnamed\.e: .*'mine'"):
+        Unnamed.spec()
