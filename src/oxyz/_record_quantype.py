@@ -153,14 +153,28 @@ class QuantityField(FieldType):
         if not self._holds(value):
             return super().summarise(value)
         system = "" if value.system is NoSystem else f", {value.system.__name__}"
-        plain = super().summarise(value.magnitude())
+        numbers = value.magnitude() if value.ndim == 0 else self.outline(value)
+        plain = super().summarise(numbers)
         return f"{type(value).__name__}({plain} {_symbol(value)}{system})"
 
-    def shown(self, value: object) -> tuple[object, str]:
-        """Return a quantity's magnitude in its display unit, and that unit's symbol."""
+    def shown(self, value: object, rows: int | None = None) -> tuple[object, str]:
+        """Return a quantity's magnitude in its display unit, and that unit's symbol.
+
+        With `rows`, an array is cut to its first `rows` rows before converting.
+        """
         if not self._holds(value):
             return value, ""
+        if rows is not None and value.ndim:
+            value = value[:rows]
         return value.magnitude(), _symbol(value)
+
+    def outline(self, value: object) -> object:
+        """Return a stand-in with a quantity's dtype and shape, converting nothing."""
+        if not self._holds(value):
+            return value
+        if value.ndim == 0:
+            return 0.0  # a scalar quantity field stores a float
+        return np.broadcast_to(np.empty((), dtype=value.dtype), value.shape)
 
     def annotation(self) -> object:
         """Return the canonical annotation of this form's value."""

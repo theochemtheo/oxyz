@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from oxyz._frames import Frame
     from oxyz._record import Record
     from oxyz._record_batch import RecordBatch
+    from oxyz._record_fields import FieldType
     from oxyz._scan import FrameIndex
     from oxyz._schema import ColumnSchema, MetadataSchema, Schema
     from oxyz._schema_spec import ColumnRule, MetadataRule, SchemaSpec
@@ -132,15 +133,13 @@ def _fields(
     last: str,
     fields: Mapping[str, object],
     format_: Callable[[object], str],
-    units: Mapping[str, str] | None = None,
 ) -> str:
-    units = units or {}
     rows = [
         [
             html.escape(name),
             _cell(dtype_text, value),
             _cell(shape_text, value),
-            _cell(format_, value) + _unit(units.get(name, "")),
+            _cell(format_, value),
         ]
         for name, value in fields.items()
     ]
@@ -176,37 +175,58 @@ def _unit(unit: str) -> str:
 
 
 def record(obj: Record) -> str:
-    shown = {
-        name: field.shown(getattr(obj, name))
-        for name, field, _ in type(obj).__record_fields__
-    }
+    fields = {name: field for name, field, _ in type(obj).__record_fields__}
     return _page(
         type(obj).__name__,
         [f"{obj.n_atoms} atoms"],
-        _fields(
-            "fields",
-            "value",
-            {name: value for name, (value, _) in shown.items()},
-            value_text,
-            {name: unit for name, (_, unit) in shown.items()},
-        ),
+        _typed_fields("value", obj, fields, value_text, rows=None),
     )
 
 
 def record_batch(obj: RecordBatch[Any]) -> str:
-    fields = type(obj).__batch_layout__.fields
-    shown = {name: field.shown(getattr(obj, name)) for name, field in fields.items()}
     return _page(
         type(obj).__name__,
         [f"{obj.n_frames} frames", _atoms(obj.n_atoms, obj.total_atoms)],
-        _fields(
-            "fields",
+        # One row past the preview, so `rows_text` still marks the rest.
+        _typed_fields(
             "preview",
-            {name: value for name, (value, _) in shown.items()},
+            obj,
+            type(obj).__batch_layout__.fields,
             rows_text,
-            {name: unit for name, (_, unit) in shown.items()},
+            rows=PREVIEW_ROWS + 1,
         ),
     )
+
+
+def _typed_fields(
+    last: str,
+    obj: object,
+    fields: Mapping[str, FieldType],
+    format_: Callable[[object], str],
+    *,
+    rows: int | None,
+) -> str:
+    """Tabulate a record's or record batch's fields, each cell rendering alone."""
+
+    def shown(field: FieldType, value: object) -> str:
+        try:
+            numbers, unit = field.shown(value, rows)
+        except Exception:  # noqa: BLE001  a notebook repr must render whatever it holds
+            return html.escape(type(value).__name__)
+        return _cell(format_, numbers) + _unit(unit)
+
+    body = []
+    for name, field in fields.items():
+        value = getattr(obj, name)
+        body.append(
+            [
+                html.escape(name),
+                _cell(lambda v, f=field: dtype_text(f.outline(v)), value),
+                _cell(lambda v, f=field: shape_text(f.outline(v)), value),
+                shown(field, value),
+            ]
+        )
+    return _table("fields", ["name", "dtype", "shape", last], body)
 
 
 def schema(obj: Schema) -> str:

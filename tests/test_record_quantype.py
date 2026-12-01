@@ -1065,6 +1065,51 @@ def test_a_display_unit_prints_with_its_own_numbers() -> None:
     assert energy[1] == "1.0 Ha"
 
 
+def _row(html: str, field: str) -> list[str]:
+    found = re.search(rf"<tr><td>{field}</td>((?:<td>[^<]*</td>){{3}})</tr>", html)
+    assert found is not None, html
+    return re.findall(r"<td>([^<]*)</td>", found[1])
+
+
+def _in_hartree(batch: SampleBatch) -> SampleBatch:
+    energy = Energy[Array, ASE](np.ones(len(batch)), u.hartree)
+    return dataclasses.replace(batch, energy=energy)
+
+
+def test_a_batch_display_converts_only_the_rows_it_shows(
+    monkeypatch: pytest.MonkeyPatch, mad_batch: SampleBatch
+) -> None:
+    batch = _in_hartree(mad_batch)
+    converted: list[tuple[int, ...]] = []
+    magnitude = Energy.magnitude
+
+    def counted(self: Any, unit: Any = None) -> Any:
+        converted.append(self.shape)
+        return magnitude(self, unit)
+
+    monkeypatch.setattr(Energy, "magnitude", counted)
+    assert _part(repr(batch), "energy") == "Energy(float64[201] Ha, ASE)"
+    assert converted == []
+    row = _row(batch._repr_html_(), "energy")
+    assert row == ["float64", "(201,)", "1.0, 1.0, 1.0, … Ha"]
+    assert converted
+    assert all(shape[0] < len(batch) for shape in converted)
+
+
+def test_a_failing_conversion_still_renders_the_table(
+    monkeypatch: pytest.MonkeyPatch, mad_batch: SampleBatch
+) -> None:
+    def refuse(self: Any, unit: Any = None) -> Any:
+        raise RuntimeError
+
+    record = oxyz.read(MAD, 150, record=Sample, units=ASE)
+    batch = _in_hartree(mad_batch)
+    monkeypatch.setattr(Energy, "magnitude", refuse)
+    for html in (record._repr_html_(), batch._repr_html_()):
+        assert _row(html, "energy")[2] == "Energy"
+        assert "eV/Å" in _row(html, "forces")[2]
+
+
 def test_quantity_records_survive_pickling() -> None:
     a = oxyz.read(MAD, 150, record=Sample, units=ASE)
     b = pickle.loads(pickle.dumps(a))

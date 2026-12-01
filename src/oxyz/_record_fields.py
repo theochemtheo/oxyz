@@ -222,9 +222,16 @@ class FieldType:
             return _summary.summarise(value)
         return repr(value)
 
-    def shown(self, value: object) -> tuple[object, str]:
-        """Return the numbers a notebook shows for a value, and their unit or `""`."""
+    def shown(self, value: object, rows: int | None = None) -> tuple[object, str]:  # noqa: ARG002 — an array is shown whole
+        """Return the numbers a notebook shows for a value, and their unit or `""`.
+
+        With `rows`, only an array's first `rows` rows need be returned.
+        """
         return value, ""
+
+    def outline(self, value: object) -> object:
+        """Return a value with the dtype and shape a notebook shows for `value`."""
+        return value
 
     def _promotes(self, kind: Kind | None) -> bool:
         return kind == Kind.INT and self.kind == Kind.REAL
