@@ -112,7 +112,7 @@ class FieldSpec[T]:
         width: int = 1,
         shape: tuple[int, ...] = (),
         fill: Fill | None,
-        unit: str | Unit[Any] | None,
+        unit: str | Unit[Any] | None = None,
     ) -> None:
         self.key = key
         self.width = width

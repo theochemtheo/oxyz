@@ -125,6 +125,16 @@ def test_declared_specifier_is_left_unbound():
     assert (spec.name, spec.owner, spec.key) == (None, None, None)
 
 
+def test_a_specifier_subclass_need_not_pass_a_unit():
+    class Charge(oxyz.FieldSpec[float]):
+        axis = "metadata"
+
+        def __init__(self, key: str | None = None) -> None:
+            super().__init__(key=key, fill=None)
+
+    assert Charge("charge").unit is None
+
+
 def test_inherited_key_is_the_base_object():
     class Sub(MaceSample):
         extra: Meta[int] = Meta()
