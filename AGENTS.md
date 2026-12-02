@@ -96,6 +96,7 @@ supersession convention. Private notes are not required onboarding material.
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings` clean.
 - `uv run ruff check` and `uv run ty check` clean.
 - Full Rust (`cargo test -p oxyz-core`) and Python (`uv run pytest`) suites pass.
-- User-visible changes have a CHANGELOG entry.
+- User-visible changes have a CHANGELOG entry ending with a link to the PR
+  ([format](docs/development/documentation.md#changelog-source)).
 - Rebase onto `origin/main` before opening the PR — the ruleset blocks
   branches that are behind.

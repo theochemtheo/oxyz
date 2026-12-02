@@ -15,7 +15,8 @@ approval in the `pypi` environment.
    - adds a `CHANGELOG.md` section under a `## [X.Y.Z] - YYYY-MM-DD` heading,
      with a matching link reference at the foot of the file;
    - refreshes `benchmarks/RESULTS.md` if performance changed.
-2. Preview the release notes: `scripts/changelog-section.sh X.Y.Z`.
+2. Preview the release notes: `scripts/changelog-section.sh X.Y.Z`. Each entry
+   should end with its pull request link.
 3. Merge the PR.
 4. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
