@@ -9,11 +9,22 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "test.yml"
 
 
-def _skipped_patterns() -> list[str]:
+def _code_filter() -> tuple[str | None, list[str]]:
+    """Return the `code` filter's predicate quantifier and patterns."""
     jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
     (step,) = [s for s in jobs["changes"]["steps"] if s.get("id") == "filter"]
-    code = yaml.safe_load(step["with"]["filters"])["code"]
-    return [pattern[1:] for pattern in code if pattern.startswith("!")]
+    patterns = yaml.safe_load(step["with"]["filters"])["code"]
+    return step["with"].get("predicate-quantifier"), patterns
+
+
+def _is_code(path: str, patterns: list[str]) -> bool:
+    """Whether a path matches every pattern, as `predicate-quantifier: every` asks."""
+    return all(
+        not _glob(pattern[1:]).fullmatch(path)
+        if pattern.startswith("!")
+        else bool(_glob(pattern).fullmatch(path))
+        for pattern in patterns
+    )
 
 
 def _glob(pattern: str) -> re.Pattern[str]:
@@ -54,15 +65,26 @@ def _collected_files() -> list[str]:
 
 @pytest.mark.skipif(not WORKFLOW.exists(), reason="needs a source checkout")
 def test_ci_tests_every_file_pytest_collects() -> None:
-    patterns = _skipped_patterns()
-    assert patterns
-    skipped = [
-        (path, pattern)
-        for path in _collected_files()
-        for pattern in patterns
-        if _glob(pattern).fullmatch(path)
-    ]
+    quantifier, patterns = _code_filter()
+    assert quantifier == "every", "this test evaluates only the `every` quantifier"
+    skipped = [path for path in _collected_files() if not _is_code(path, patterns)]
     assert not skipped, f"test.yml skips the tests for files pytest reads: {skipped}"
+
+
+@pytest.mark.parametrize(
+    ("patterns", "path", "code"),
+    [
+        (["**", "!docs/**"], "src/oxyz/ase.py", True),
+        (["**", "!docs/**"], "docs/index.md", False),
+        (["src/**", "!src/oxyz/ase.py"], "tests/test_read.py", False),
+        (["src/**", "!src/oxyz/ase.py"], "src/oxyz/ase.py", False),
+        (["src/**", "!src/oxyz/ase.py"], "src/oxyz/io.py", True),
+    ],
+)
+def test_a_path_is_code_only_if_every_pattern_matches(
+    patterns: list[str], path: str, *, code: bool
+) -> None:
+    assert _is_code(path, patterns) is code
 
 
 @pytest.mark.parametrize(
