@@ -513,8 +513,18 @@ def field_type(annotation: object, spec: FieldSpec[Any]) -> FieldType:
 
 
 def _from_quantype(value: object) -> bool:
-    return in_quantype(getattr(value, "__module__", None)) or in_quantype(
-        getattr(get_origin(value), "__module__", None)
+    """Whether a value type is quantype's, or a quantity of any catalogue."""
+    return any(
+        in_quantype(getattr(candidate, "__module__", None))
+        or _derives(candidate, "Quantity")
+        for candidate in (value, get_origin(value))
+    )
+
+
+def _derives(cls: object, name: str) -> bool:
+    """Whether `cls` is or subclasses quantype's class `name`."""
+    return isinstance(cls, type) and any(
+        base.__name__ == name and in_quantype(base.__module__) for base in cls.__mro__
     )
 
 

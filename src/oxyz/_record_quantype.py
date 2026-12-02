@@ -326,11 +326,11 @@ def resolve_unit(
         return quantity.unit_named(name_or_unit)
     if not isinstance(name_or_unit, Unit):
         raise _not_a_unit(name_or_unit)
-    if name_or_unit.kind != quantity.kind:
-        raise ValueError(
-            f"Expected {quantity.kind}; received {name_or_unit.kind} "
-            f"(unit {name_or_unit.name!r})"
-        )
+    # `define_unit` checks the kind nominally, so another catalogue's Energy fails.
+    try:
+        quantity.define_unit(name_or_unit.name, reference=name_or_unit)
+    except ValueError as error:
+        raise ValueError(f"{error} (unit {name_or_unit.name!r})") from error
     return name_or_unit
 
 

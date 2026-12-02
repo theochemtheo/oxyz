@@ -230,7 +230,8 @@ wherever `record=` is, and on `R.from_frame` and `RecordBatch[R].from_batch`,
 which take no schema: a unit given only in a schema rule cannot reach them.
 `units=` without `record=` raises `ValueError`.
 
-A unit name quantype cannot resolve, a unit of the wrong kind, a field with no
+A unit name quantype cannot resolve, a unit of the wrong kind (another quantype
+catalogue's `Energy` included), a field with no
 unit, disagreeing field-level units, or union members declaring one field whose
 class defaults differ when neither the read nor the schema names a system, raise
 `SchemaError` naming the field. A member's default, or its lack of one, applies

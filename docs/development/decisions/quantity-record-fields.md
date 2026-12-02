@@ -16,7 +16,10 @@ name the file's unit system and must agree. A record class may carry a default
 system, `class R(Record, units=...)`, for the dataset it was written for; it is
 inherited, and either of the other two replaces it. A field-level unit, given as
 `unit=` on the specifier, as a quantype `Unit` in `Annotated` or as `unit:` on a
-schema rule, beats any system; where several are given they must agree. There is
+schema rule, beats any system; where several are given they must agree. Kinds
+are nominal, as in quantype: a quantity from an application catalogue that
+quantype generated is a quantity field, and a unit from another catalogue is the
+wrong kind even where the names match. There is
 no default convention: a quantity field with no declared unit raises
 `SchemaError`. Every unit error is raised at class definition, when a schema is
 built, or when the record binds; always before the file is opened, so a read

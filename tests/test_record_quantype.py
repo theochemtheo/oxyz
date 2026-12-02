@@ -5,6 +5,7 @@ import importlib
 import pickle
 import re
 import sys
+import tempfile
 import types
 from pathlib import Path
 from typing import Annotated, Any
@@ -1766,3 +1767,55 @@ def test_a_failing_conversion_still_renders_the_repr(
     text = repr(record)
     assert ", energy=Energy, " in text
     assert _part(text, "forces") == f"Force(float64[{record.n_atoms}, 3] eV/Å, ASE)"
+
+
+@pytest.fixture(scope="module")
+def app_units() -> Any:
+    """quantype's catalogue generated as a separate application package."""
+    from quantype.catalogue import builtin_catalogue
+    from quantype.codegen import render
+
+    with pytest.MonkeyPatch.context() as patch, tempfile.TemporaryDirectory() as root:
+        for name, source in render(builtin_catalogue(), package="appunits").items():
+            path = Path(root) / "appunits" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(source)
+        patch.syspath_prepend(root)
+        yield importlib.import_module("appunits")
+        for module in [m for m in sys.modules if m.partition(".")[0] == "appunits"]:
+            del sys.modules[module]
+
+
+def record(name: str, annotation: object, spec: Any, **kwargs: Any) -> type[Any]:
+    return type(
+        name,
+        (Record,),
+        {"__annotations__": {"energy": annotation}, "energy": spec},
+        **kwargs,
+    )
+
+
+def test_an_application_catalogues_quantity_is_a_quantity_field(app_units: Any) -> None:
+    by_system = record(
+        "BySystem", Meta[app_units.Energy[float, ASE]], Meta(), units=ASE
+    )
+    by_unit = record(
+        "ByUnit", Meta[app_units.Energy[float]], Meta(unit=app_units.u.hartree)
+    )
+    plain = oxyz.read(MAD, 150).metadata["energy"]
+    energy = oxyz.read(MAD, 150, record=by_system).energy
+    assert type(energy) is app_units.Energy
+    assert energy.value == plain
+    assert oxyz.read(MAD, 150, record=by_unit).energy.magnitude() == plain
+
+
+@pytest.mark.parametrize("app_kind", [True, False], ids=["app-kind", "builtin-kind"])
+def test_a_unit_from_another_catalogue_is_a_schema_error_before_reading(
+    tmp_path: Path, app_units: Any, app_kind: bool
+) -> None:
+    kind: Any = app_units.Energy if app_kind else Energy
+    unit = u.hartree if app_kind else app_units.u.hartree
+    mixed = record("Mixed", Meta[kind[float]], Meta(unit=unit))
+    with pytest.raises(SchemaError, match=r"Mixed\.energy: .*another catalogue") as e:
+        oxyz.read(unparseable(tmp_path), record=mixed)
+    assert (e.value.name, e.value.frame_index) == ("energy", None)
