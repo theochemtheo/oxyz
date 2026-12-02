@@ -35,12 +35,14 @@ promoted to float; and for a unit quantype cannot store as given, such as an
 offset unit (`°C`) or a dimensionless composed unit, which it stores in another
 unit. Which cast a field uses is chosen at binding.
 
-Equality compares a system field's numbers in the system's unit. A field with
-no system compares the numbers in the kind's canonical unit, where quantype
-stores an offset unit's values, and otherwise reads each side in the other's
-unit, as a conversion one way can round where the other does not. A scalar
-built in `°C` keeps the magnitude it was given, which a batch row stored in
-kelvin reads back rounded, so only the stored numbers make the two agree.
+Equality compares a system field's numbers in the system's unit. Without a
+system, two quantities in one unit compare the numbers quantype stores, with no
+conversion: two distinct lengths in nanometres can round to one value in
+ångströms. Those numbers are in the kind's canonical unit for an offset or a
+normalised unit, so a scalar built in `°C`, which keeps the magnitude it was
+given, equals the batch row stored in kelvin that reads it back rounded. In
+different units each side is read in the other's, as a conversion one way can
+round where the other does not.
 A quantity built in Python with a display unit prints in that unit, with its
 magnitude, as quantype's own `repr` does.
 

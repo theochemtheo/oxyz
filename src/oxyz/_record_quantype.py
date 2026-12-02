@@ -133,9 +133,9 @@ class QuantityField(FieldType):
     def equal(self, a: object, b: object) -> bool:
         """Report whether two quantities share kind and system and hold equal values.
 
-        A system field compares the values in its system. Otherwise they are
-        equal read in the kind's canonical unit, or with each side read in
-        the other's unit. NaN equals NaN.
+        A system field compares the values in its system. Otherwise two
+        quantities in one unit compare the numbers quantype stores, and in
+        different units each side is read in the other's. NaN equals NaN.
         """
         if not (self._holds(a) and self._holds(b)):
             return a is b
@@ -144,13 +144,12 @@ class QuantityField(FieldType):
         equal = _summary.values_equal
         if a.system is not NoSystem:
             return equal(a.value, b.value)
-        # A scalar remembers the magnitude it was built from, in °C say, which a
-        # batch row stored in kelvin reads back rounded.
-        canonical = _canonical(type(a))
-        if canonical is not None and equal(
-            a.magnitude(canonical), b.magnitude(canonical)
-        ):
-            return True
+        unit = a.unit
+        if unit is not None and unit == b.unit:
+            # A scalar remembers the magnitude it was given, in °C say, which a
+            # batch row stored in kelvin reads back rounded.
+            stored = _stored_in(type(a), unit) or unit
+            return equal(a.magnitude(stored), b.magnitude(stored))
         # Conversions round, so reading only `b` in `a`'s unit is not symmetric.
         return equal(a.magnitude(), b.magnitude(a.unit)) and (
             a.unit == b.unit or equal(b.magnitude(), a.magnitude(b.unit))
@@ -582,6 +581,19 @@ def _constructed(kind: Any, storage: object, unit: Unit[Any]) -> _Cast:  # noqa:
         return value
 
     return construct
+
+
+def _stored_in(kind: Any, unit: Unit[Any]) -> Unit[Any] | None:  # noqa: ANN401 — a quantity class
+    """Return the unit quantype stores numbers given in `unit` in, if oxyz finds it.
+
+    That is `unit` itself, unless quantype cannot keep it as given, as for
+    an offset or a normalised unit: then the kind's canonical unit.
+    """
+    try:
+        kind.from_magnitude(np.zeros(()), unit)
+    except ValueError:
+        return _canonical(kind)
+    return unit
 
 
 @functools.cache

@@ -1055,6 +1055,21 @@ def test_quantity_equality_across_display_units(
     )
 
 
+class Distance(Record):
+    d: Meta[Length[float]] = Meta()
+
+
+def test_same_unit_measurements_compare_unconverted() -> None:
+    near, far = 1.6000000000000005, 1.6000000000000008
+    assert near != far
+    assert Length[float](near, u.nm).magnitude(u.angstrom) == Length[float](
+        far, u.nm
+    ).magnitude(u.angstrom)
+    a = Distance(n_atoms=1, d=Length[float](near, u.nm))
+    b = Distance(n_atoms=1, d=Length[float](far, u.nm))
+    assert _both_ways(a, b) == (False, False)
+
+
 def test_no_system_equality_is_symmetric_when_a_conversion_rounds() -> None:
     # Reading the eV side in Ha rounds differently from the reverse.
     ha = PlainEnergy(
