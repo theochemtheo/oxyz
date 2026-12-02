@@ -33,6 +33,8 @@ stages = ["pre-commit"]
 
 [[repos.hooks]]
 id = "check-merge-conflict"
+# Otherwise the hook checks only during a merge, which CI never is in.
+args = ["--assume-in-merge"]
 stages = ["pre-commit"]
 
 [[repos.hooks]]
@@ -41,6 +43,8 @@ stages = ["pre-commit"]
 
 [[repos.hooks]]
 id = "check-added-large-files"
+# Otherwise the hook checks only staged additions, which CI has none of.
+args = ["--enforce-all"]
 stages = ["pre-commit"]
 # Keep the selected font distributions unmodified.
 exclude = { glob = ["docs/fonts/iosevka/Iosevka-*.woff2"] }
