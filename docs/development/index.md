@@ -26,6 +26,13 @@ sources. A Rust edit therefore triggers an extension rebuild on the next uv
 run. Do not bypass this path and accidentally test an old extension. A Rust-only
 change can first be checked with `cargo test -p oxyz-core` without Python.
 
+Use a separate checkout, such as a `git worktree`, for each Python you build
+for. The editable install puts its extension in `src/oxyz`, and builds for
+different ABIs can clash there. On Windows, the 3.12 to 3.14 and 3.15 and later
+builds are both named `_rust.pyd`, so building for one replaces the other.
+Elsewhere both files remain, and on 3.15 an older `_rust.abi3.so` loads ahead
+of a newer abi3t build; pytest stops with an error when it finds that.
+
 ## Make a change
 
 1. Find the owner and existing tests in the architecture map. Keep grammar and
