@@ -127,7 +127,7 @@ def shadowed_build(package: Path, suffixes: Sequence[str]) -> tuple[Path, Path] 
 
 
 def pytest_sessionstart() -> None:
-    """Stop before testing old Rust code that an editable install loads first.
+    """Stop before testing a Rust build that may predate the latest rebuild.
 
     Editable builds for each ABI share `src/oxyz`, and a rebuild replaces only
     its own file, so an older build with a preferred suffix can shadow it. The
@@ -141,7 +141,10 @@ def pytest_sessionstart() -> None:
         if found is not None:
             loaded, newer = found
             msg = (
-                f"{loaded} predates {newer.name} but this interpreter loads it "
-                "first, so the tests would run old Rust code; delete it and rerun."
+                f"{loaded.name} in {loaded.parent} is older than {newer.name} but "
+                "this interpreter loads it first, so the tests may not run the "
+                "latest Rust build. Editable installs for several Pythons share "
+                "this directory; give each Python its own checkout (git worktree) "
+                "or a non-editable install (uv sync --no-editable)."
             )
             raise pytest.UsageError(msg)
