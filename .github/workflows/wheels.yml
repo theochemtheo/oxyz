@@ -29,32 +29,44 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # A pull request compares with main through git, as test.yml's filter
-      # does; a push to main, with the commit before it, since the pull request
-      # that passed already built the tree it lands.
+      # A pull request's head compares with where it left main, as in test.yml;
+      # a push to main, with the commit before it, since the pull request that
+      # passed already built the tree it lands.
+      - id: fork-point
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git checkout -q --detach "$HEAD_SHA"
+          fork_point=$(git merge-base "origin/$DEFAULT_BRANCH" HEAD)
+          echo "sha=$fork_point" >> "$GITHUB_OUTPUT"
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
-        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        if: steps.fork-point.outcome == 'success' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         continue-on-error: true
         with:
-          base: ${{ github.event_name == 'pull_request' && github.event.repository.default_branch || github.ref }}
+          base: ${{ github.event_name == 'pull_request' && steps.fork-point.outputs.sha || github.ref }}
           token: ""
           filters: |
             build:
               - ".github/workflows/wheels.yml"
-              - ".cargo/**"
+              - "**/.cargo/**"
               - "**/Cargo.toml"
               - "Cargo.lock"
               - "crates/**"
               - "pyproject.toml"
-              - "rust-toolchain.toml"
+              - "**/rust-toolchain"
+              - "**/rust-toolchain.toml"
             environment:
               - ".github/workflows/wheels.yml"
-              - ".cargo/**"
+              - "**/.cargo/**"
               - "**/Cargo.toml"
               - "Cargo.lock"
               - "pyproject.toml"
-              - "rust-toolchain.toml"
+              - "**/rust-toolchain"
+              - "**/rust-toolchain.toml"
       - id: decide
         env:
           EVENT: ${{ github.event_name }}

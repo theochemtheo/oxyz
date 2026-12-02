@@ -34,21 +34,30 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # Compared with main through git, not with the pull request's base through
-      # the API: a stacked pull request retargeted to main keeps its head checks,
-      # so a skip must not depend on the base. git also lists every file, where
-      # the API stops at 3,000.
-      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        id: filter
+      # Checks attach to the head commit and survive a retarget, so judge the
+      # head's own changes since it left main, not its merge with the current
+      # base. git also lists every file, where the API stops at 3,000.
+      - id: fork-point
         if: github.event_name == 'pull_request'
         continue-on-error: true
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git checkout -q --detach "$HEAD_SHA"
+          fork_point=$(git merge-base "origin/$DEFAULT_BRANCH" HEAD)
+          echo "sha=$fork_point" >> "$GITHUB_OUTPUT"
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        if: steps.fork-point.outcome == 'success'
+        continue-on-error: true
         with:
-          base: ${{ github.event.repository.default_branch }}
+          base: ${{ steps.fork-point.outputs.sha }}
           token: ""
           predicate-quantifier: every
           # Only files nothing but lint reads. Pytest collects README.md, docs/
-          # and the sources, so they stay code; test_ci_paths.py fails if an
-          # exclusion covers a file pytest collects. lint's build reads the licences.
+          # and the sources, so they stay code; test_ci_paths.py fails if the
+          # filter skips a file pytest collects. lint's build reads the licences.
           filters: |
             code:
               - '**'
@@ -75,8 +84,9 @@ jobs:
             environment:
               - '**/Cargo.toml'
               - Cargo.lock
-              - rust-toolchain.toml
-              - '.cargo/**'
+              - '**/.cargo/**'
+              - '**/rust-toolchain'
+              - '**/rust-toolchain.toml'
               - '**/*requirements*.txt'
               - '**/*requirements*.in'
               - '**/*constraints*.txt'
