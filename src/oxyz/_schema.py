@@ -1,20 +1,28 @@
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy", "pathlib"]
+
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING
+
+import numpy as np
 
 from oxyz import _html, _remote, _rust, _summary
 from oxyz._lookup import NameLookup
+from oxyz._optional import Deferred
 from oxyz._stats import AtomCountStats
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from oxyz import _frames, _schema_spec
+else:
+    _frames = Deferred("oxyz._frames")
+    _schema_spec = Deferred("oxyz._schema_spec")
 
-    import numpy as np
-
-    from oxyz._frames import Compression
-    from oxyz._schema_spec import SchemaSpec
+# Expanding an alias imports its module; defining one imports nothing.
+type Compression = _frames.Compression
+type SchemaSpec = _schema_spec.SchemaSpec
 
 
 class Kind(StrEnum):

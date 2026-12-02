@@ -11,6 +11,7 @@
 #     "lmdb>=1.4",
 #     "torch>=2",
 #     "metatomic-torch",
+#     "quantype>=0.6,<0.7",
 #     # _style (palette/labels) imports seaborn; without it the style unit
 #     # tests silently skip and stop guarding the figure labels.
 #     "seaborn>=0.13",

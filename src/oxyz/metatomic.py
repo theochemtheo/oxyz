@@ -10,11 +10,20 @@ Needs `pip install oxyz[metatomic]`.
 
 from __future__ import annotations
 
-__lazy_modules__ = ["metatomic.torch", "oxyz._torch", "torch"]
+__lazy_modules__ = [
+    "collections.abc",
+    "metatomic.torch",
+    "oxyz._remote",
+    "oxyz._schema_match",
+    "oxyz._schema_spec",
+    "oxyz._torch",
+    "pathlib",
+    "torch",
+]
 
 import warnings
 from functools import partial
-from typing import TYPE_CHECKING, overload
+from typing import Union, overload
 
 import numpy as np
 
@@ -38,20 +47,20 @@ require(
     "'metatomic-torch'; install them with: pip install oxyz[metatomic]",
 )
 
+from collections.abc import Iterator
+from pathlib import Path
+
 import torch
 from metatomic.torch import System
 
+from oxyz._remote import StorageOptions
+from oxyz._schema_match import Conformance
+from oxyz._schema_spec import Mode, SchemaSpec
 from oxyz._torch import resolve_dtype, to_tensor
 
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from pathlib import Path
-
-    from oxyz._remote import StorageOptions
-    from oxyz._schema_match import Conformance
-    from oxyz._schema_spec import Mode, SchemaSpec
-
 __all__ = ["SystemSource", "ToSystemError", "iread", "read"]
+
+type _Systems = Union[System, list[System]]  # noqa: UP007  a TorchScript class takes no `|`
 
 # systems_to_torch's warning; the parity test matches "non-zero cell vectors".
 _PBC_CELL_MISMATCH = (
@@ -119,7 +128,7 @@ def read(
     compression: Compression = ...,
     member: str | None = ...,
     storage_options: StorageOptions | None = ...,
-) -> System | list[System]: ...
+) -> _Systems: ...
 
 
 def read(  # noqa: PLR0913  keyword options mirror the System data model
@@ -137,7 +146,7 @@ def read(  # noqa: PLR0913  keyword options mirror the System data model
     compression: Compression = "infer",
     member: str | None = None,
     storage_options: StorageOptions | None = None,
-) -> System | list[System]:
+) -> _Systems:
     """Read frames into `System`s.
 
     Parameters

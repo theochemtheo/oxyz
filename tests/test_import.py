@@ -69,7 +69,11 @@ def test_reader_keyword_tail_is_canonical(name: str) -> None:
     pytest.importorskip("torch_sim") if name.startswith("torch_sim") else None
     params = list(inspect.signature(_reader(name)).parameters)
     tail = params[params.index("threads") :]
-    assert tail == CANONICAL_TAIL, name
+    expected = list(CANONICAL_TAIL)
+    if "." not in name:
+        # Only the core readers take record=, which units= qualifies.
+        expected.insert(expected.index("schema") + 1, "units")
+    assert tail == expected, name
 
 
 def test_schema_public_api_exported():

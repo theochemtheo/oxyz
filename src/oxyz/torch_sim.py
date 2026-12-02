@@ -15,10 +15,17 @@ Needs `pip install oxyz[torch-sim]`.
 
 from __future__ import annotations
 
-__lazy_modules__ = ["oxyz._torch", "torch", "torch_sim"]
+__lazy_modules__ = [
+    "oxyz._remote",
+    "oxyz._schema_match",
+    "oxyz._schema_spec",
+    "oxyz._torch",
+    "pathlib",
+    "torch",
+    "torch_sim",
+]
 
 from collections.abc import Iterator, Mapping
-from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -41,18 +48,16 @@ require(
     "'torch-sim-atomistic'; install them with: pip install oxyz[torch-sim]",
 )
 
+from pathlib import Path
+
 import torch
 from torch_sim import SimState
 
+from oxyz._frames import Compression
+from oxyz._remote import StorageOptions
+from oxyz._schema_match import Conformance
+from oxyz._schema_spec import Mode, SchemaSpec
 from oxyz._torch import to_tensor
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    from oxyz._frames import Compression
-    from oxyz._remote import StorageOptions
-    from oxyz._schema_match import Conformance
-    from oxyz._schema_spec import Mode, SchemaSpec
 
 __all__ = ["SimStateSource", "ToSimStateError", "iread", "read"]
 

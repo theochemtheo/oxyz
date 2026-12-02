@@ -57,6 +57,8 @@ metatomic = ["torch>=2", "metatomic-torch"]
 torch-sim = ["torch>=2", "torch-sim-atomistic"]
 # 0.11 stabilises get().stream() and the provider config TypedDicts.
 s3 = ["obstore>=0.11"]
+# 0.6 keeps a quantity's kind through pickling; pre-1.0 minors may break.
+quantype = ["quantype>=0.6,<0.7"]
 
 [dependency-groups]
 # Benchmark dependencies are pinned in benchmarks/run.py (PEP 723).
@@ -78,6 +80,7 @@ dev = [
     "mypy>=1.13",
     "obstore>=0.11",
     "prek>=0.4.11",
+    "quantype>=0.6,<0.7",
     "ruff>=0.17.6",
     "rumdl>=0.2.45",
     "seaborn>=0.13.2",
@@ -139,6 +142,9 @@ ignore = [
     "RUF105",  # `noqa` is kept over Ruff's own suppression syntax
     "RUF201",  # rule codes are kept in selectors; the comments name them
     "S4",      # import-level warnings; the call-site S rules cover actual use
+    "TC001",   # annotation-only imports run, so typing.get_type_hints resolves them
+    "TC002",   # ditto, for third-party packages; optional ones stay behind lazy aliases
+    "TC003",   # ditto, for the standard library
 ]
 
 [tool.ruff.lint.pylint]

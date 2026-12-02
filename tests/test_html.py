@@ -277,6 +277,27 @@ def test_spec_tabulates_its_rules_with_unset_fields_blank() -> None:
     assert page.tables["metadata"] == [["Lattice", "R[9]", "no", "", "", "", "", ""]]
 
 
+def test_spec_shows_quantity_and_unit_only_for_a_table_whose_rules_carry_them() -> None:
+    spec = SchemaSpec(
+        columns=(
+            ColumnRule("pos", Kind.REAL, width=3),
+            ColumnRule("forces", Kind.REAL, width=3, quantity="Force", unit="eV/A"),
+        ),
+        metadata=(MetadataRule("Lattice", Kind.REAL, shape=(9,)),),
+        units="ase",
+    )
+    page = render(spec)
+
+    assert page.lines == ["SchemaSpec · validate · units: ase"]
+    assert page.headers["columns"][-3:] == ["absent", "quantity", "unit"]
+    assert page.tables["columns"] == [
+        ["pos", "R:3", "yes", "", "", "", "", "", "", ""],
+        ["forces", "R:3", "yes", "", "", "", "", "", "Force", "eV/A"],
+    ]
+    assert page.headers["metadata"][-1] == "absent"
+    assert page.tables["metadata"] == [["Lattice", "R[9]", "yes", "", "", "", "", ""]]
+
+
 def test_frame_index_tabulates_atom_count_and_volume_statistics() -> None:
     page = render(oxyz.scan(VARYING, with_volume=True))
 

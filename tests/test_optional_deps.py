@@ -10,7 +10,9 @@ import contextlib
 import importlib
 import importlib.util
 import os
+import subprocess
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -21,6 +23,8 @@ if TYPE_CHECKING:
     from collections.abc import Generator
     from importlib.machinery import ModuleSpec
     from types import ModuleType
+
+MAD = Path(__file__).parent / "data" / "mad_r2scan_sample.extxyz"
 
 # (module, top-level names its guard imports, the extra its message must name)
 TARGETS = [
@@ -133,7 +137,17 @@ TIERS = {
     "base": set(),
     "ase": {"ase"},
     "s3": {"boto3", "moto", "obstore"},
-    "full": {"ase", "boto3", "metatomic", "moto", "obstore", "torch", "torch_sim"},
+    "quantype": {"quantype"},
+    "full": {
+        "ase",
+        "boto3",
+        "metatomic",
+        "moto",
+        "obstore",
+        "quantype",
+        "torch",
+        "torch_sim",
+    },
 }
 _OPTIONAL = sorted(set().union(*TIERS.values()))
 
@@ -152,3 +166,33 @@ def test_tier_environment_is_the_one_ci_declared() -> None:
         "Either the install step drifted from the tier table in this file, or a "
         "dependency group changed what it pulls in."
     )
+
+
+def test_a_schema_with_units_loads_and_reads_without_quantype() -> None:
+    import oxyz
+    from oxyz._schema_spec import SchemaSpec
+
+    with _hidden("oxyz._record_quantype", ("quantype",)):
+        spec = SchemaSpec.from_yaml(
+            "units: ase\nmetadata:\n  energy: {kind: R, quantity: Energy}\n"
+        )
+        energy = oxyz.read(MAD, 0, schema=spec).metadata["energy"]
+        assert isinstance(energy, float)
+        assert energy < 0
+
+
+def test_plain_records_do_not_import_quantype() -> None:
+    code = (
+        "import sys, oxyz\n"
+        "from oxyz import Meta, Record, RecordBatch\n"
+        "class R(Record, units='ase'):\n    energy: Meta[float] = Meta()\n"
+        "s = oxyz.SchemaSpec(units='ase')\n"
+        "oxyz.read(sys.argv[1], record=R, schema=s, units='ase')\n"
+        "oxyz.read_batch(sys.argv[1], record=RecordBatch[R], schema=s)\n"
+        "R.from_frame(oxyz.read(sys.argv[1], 0), units='ase'); R.spec(units='ase')\n"
+        "try:\n    oxyz.read(sys.argv[1], record=R, schema=s, units='atomic')\n"
+        "except oxyz.SchemaError:\n    pass\n"
+        "else:\n    raise AssertionError('disagreeing units were accepted')\n"
+        "assert 'quantype' not in sys.modules\n"
+    )
+    subprocess.run([sys.executable, "-c", code, str(MAD)], check=True)

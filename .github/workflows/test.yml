@@ -159,6 +159,9 @@ jobs:
           - tier: s3
             python: "3.12"
             sync: "--group s3-test --extra s3"
+          - tier: quantype
+            python: "3.12"
+            sync: "--extra quantype"
           - tier: base
             python: "3.15"
             sync: ""

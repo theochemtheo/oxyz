@@ -8,12 +8,34 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Record fields annotated with a [quantype](https://pypi.org/project/quantype/)
+  quantity, such as `Meta[Energy[float, ASE]]` or
+  `Column[Force[NDArray[np.float64]]]`, are read as that quantity, in records
+  and in record batches. Install with `pip install "oxyz[quantype]"`. As extxyz
+  files carry no units, the file's units are declared: `units=` on `read`,
+  `iread`, `read_batch`, `iread_batch`, `Record.from_frame` and
+  `RecordBatch.from_batch`, or as a record class keyword
+  (`class Sample(Record, units="ase")`), and `unit=` on `Column`, `Meta`, `Cell`
+  and `Matrix3` for a single field. A field whose annotation names a unit system
+  is converted to it where the file's units differ; one that names none keeps
+  the file's unit. There is no default convention: a quantity field with no
+  declared unit raises `SchemaError` before the file is read. See
+  [physical units](https://github.com/theochemtheo/oxyz/blob/main/docs/guides/typed-records.md#physical-units).
+- Schemas carry `units`, a built-in unit system's name, and REAL rules carry
+  `quantity` and `unit`. Loading such a schema does not need quantype; a plain
+  read leaves its values as written. `Record.spec()` and `RecordBatch.spec()`
+  write them, and take `units=`.
+- Typed-key lookup of a quantity field in a record batch is statically typed as
+  the field's batch form: `batch[Sample.energy]` for `Meta[Energy[float, ASE]]`
+  is `Energy[NDArray[np.float64], ASE]`.
 - `oxyz.write` and `oxyz.Writer` accept a writable stream in place of a path,
   such as `io.StringIO`, `io.BytesIO` or an open file. A text stream receives
   `str`, including a duck-typed one with a text `mode` or, lacking a `mode`,
   an `encoding`, and any other stream `bytes`; `compression="gzip"` works on a binary
   stream. oxyz flushes the stream but never closes it. Archives need a path,
   and `append=True` is rejected.
+- When union members disagree on a shared key, the error shows a quantity
+  field's kind, system and declared unit beside its extxyz type.
 
 ### Performance
 
@@ -36,6 +58,13 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `from_file`/`to_file` and `oxyz scan --emit-schema`/`oxyz freeze` used the
   locale encoding, so on Windows a YAML schema naming a non-ASCII field could
   fail to write, or be misread on another platform.
+- `typing.get_type_hints` resolves the annotations of oxyz's public functions,
+  classes and methods, inherited ones included, and of the `oxyz.ase`,
+  `oxyz.metatomic` and `oxyz.torch_sim` readers. It raised `NameError` for
+  most of them, `read` included. Resolving them imports no optional package.
+  A type alias in a hint, such as the `SchemaSpec` that `Schema.to_spec`
+  returns, imports its module when its `__value__` is read, so an alias for
+  an optional package's type expands once that package is installed.
 
 ## [1.5.0] - 2026-11-27
 

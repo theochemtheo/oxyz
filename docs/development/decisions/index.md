@@ -10,6 +10,7 @@ labelled as proposals, not silently folded into accepted rationale.
 | [Lossless core and layering](lossless-core-and-layering.md) | Accepted | Preserve file data; keep converter conventions outside Rust |
 | [Schemas and projection](schemas-and-projection.md) | Accepted | Separate observed data from declared validation/projection policy |
 | [Typed records and unions](typed-records-and-unions.md) | Accepted | Bind typed fields to the shared pipeline; preserve presence and member identity |
+| [Quantity record fields](quantity-record-fields.md) | Accepted | Read quantype quantities in the file's declared units; never guess a convention |
 | [Optional output targets](optional-output-targets.md) | Accepted | Isolate converters and remote dependencies behind extras/lazy imports |
 
 ## Changing a decision

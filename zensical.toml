@@ -48,6 +48,7 @@ nav = [
       { "Lossless core and layering" = "development/decisions/lossless-core-and-layering.md" },
       { "Schemas and projection" = "development/decisions/schemas-and-projection.md" },
       { "Typed records and unions" = "development/decisions/typed-records-and-unions.md" },
+      { "Quantity record fields" = "development/decisions/quantity-record-fields.md" },
       { "Optional output targets" = "development/decisions/optional-output-targets.md" },
     ] },
   ] },

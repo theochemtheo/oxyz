@@ -49,4 +49,6 @@ supported input keys; it cannot resolve arbitrary semantic ambiguity.
   guard static use, union selection and presence behaviour.
 
 See [schemas and projection](schemas-and-projection.md) and the
-[architecture map](../architecture.md) before changing the shared pipeline.
+[architecture map](../architecture.md) before changing the shared pipeline, and
+[quantity record fields](quantity-record-fields.md) for fields holding physical
+quantities.

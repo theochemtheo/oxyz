@@ -53,8 +53,8 @@ with the install hint. `tests/test_import.py` holds these promises on 3.15.
 
 The full source environment exercises every converter and documentation example.
 A passing run there does not prove minimal installations: CI also installs a
-built wheel into base, ASE-only and S3-only environments, deliberately without
-other extras. See [testing](testing.md#source-and-wheel-environments) before
+built wheel into base, ASE-only, S3-only and quantype-only environments,
+deliberately without other extras. See [testing](testing.md#source-and-wheel-environments) before
 changing dependencies or collection.
 
 The [documentation authoring guide](documentation.md) explains per-page example

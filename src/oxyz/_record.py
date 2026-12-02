@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = ["collections.abc", "oxyz._schema_spec"]
+
 import copy
 import dataclasses
+import functools
 import sys
 import typing
+from collections.abc import Mapping
 from typing import (
     TYPE_CHECKING,
     Any,
     ClassVar,
     Literal,
     Self,
+    TypeGuard,
     dataclass_transform,
     overload,
 )
@@ -19,14 +24,27 @@ from typing import (
 import numpy as np
 
 from oxyz import _html, _summary
+from oxyz._optional import Deferred
+from oxyz._schema_spec import Absent, ColumnRule, MetadataRule, SchemaSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    import quantype as _quantype
+    from quantype import systems as _quantype_systems
 
-    from oxyz._frames import Frame
-    from oxyz._record_fields import FieldType
-    from oxyz._record_union import UnionPlan
-    from oxyz._schema_spec import Absent, ColumnRule, MetadataRule, SchemaSpec
+    from oxyz import _frames, _record_fields, _record_union
+else:
+    _quantype = Deferred("quantype")
+    _quantype_systems = Deferred("quantype.systems")
+    _frames = Deferred("oxyz._frames")
+    _record_fields = Deferred("oxyz._record_fields")
+    _record_union = Deferred("oxyz._record_union")
+
+# Expanding an alias imports its module; defining one imports nothing.
+type FieldType = _record_fields.FieldType
+type Frame = _frames.Frame
+type UnionPlan = _record_union.UnionPlan
+type UnitSystem = _quantype_systems.UnitSystem
+type _Unit = _quantype.Unit[Any]
 
 type Fill = float | int | bool | str
 
@@ -73,9 +91,12 @@ class FieldSpec[T]:
         The field name, once bound.
     owner : type or None
         The class that declares the field, once bound.
+    unit : str, quantype.Unit or None
+        The unit of a quantity field's values in the file, as given to
+        the specifier or in `Annotated`.
     """
 
-    __slots__ = ("fill", "key", "name", "owner", "shape", "width")
+    __slots__ = ("fill", "key", "name", "owner", "shape", "unit", "width")
 
     axis: ClassVar[Literal["column", "metadata"]]
     layout: ClassVar[Literal["plain", "cell", "matrix3"]] = "plain"
@@ -84,6 +105,7 @@ class FieldSpec[T]:
     width: int
     shape: tuple[int, ...]
     fill: Fill | None
+    unit: str | _Unit | None
     name: str | None
     owner: type | None
 
@@ -94,11 +116,13 @@ class FieldSpec[T]:
         width: int = 1,
         shape: tuple[int, ...] = (),
         fill: Fill | None,
+        unit: str | _Unit | None = None,
     ) -> None:
         self.key = key
         self.width = width
         self.shape = shape
         self.fill = fill
+        self.unit = unit
         self.name = None
         self.owner = None
 
@@ -137,15 +161,24 @@ class Column[T](FieldSpec[T]):
         Value used where the column is absent. Must match the field's kind.
         For an `X | None` field, used only in batches; an individual record
         gets `None`.
+    unit : str or quantype.Unit, optional
+        For a quantity field, the unit of its values in the file:
+        a `Unit`, or a name or symbol quantype resolves for the field's kind
+        (`"hartree"`, `"Ha/a0"`). Overrides any unit system.
     """
 
     __slots__ = ()
     axis = "column"
 
     def __init__(
-        self, key: str | None = None, *, width: int = 1, fill: Fill | None = None
+        self,
+        key: str | None = None,
+        *,
+        width: int = 1,
+        fill: Fill | None = None,
+        unit: str | _Unit | None = None,
     ) -> None:
-        super().__init__(key=key, width=width, fill=fill)
+        super().__init__(key=key, width=width, fill=fill, unit=unit)
 
 
 class Meta[T](FieldSpec[T]):
@@ -166,6 +199,10 @@ class Meta[T](FieldSpec[T]):
         Value used where the entry is absent. Must match the field's kind.
         For an `X | None` field, used only in batches; an individual record
         gets `None`.
+    unit : str or quantype.Unit, optional
+        For a quantity field, the unit of its values in the file:
+        a `Unit`, or a name or symbol quantype resolves for the field's kind
+        (`"hartree"`, `"Ha/a0"`). Overrides any unit system.
     """
 
     __slots__ = ()
@@ -177,8 +214,9 @@ class Meta[T](FieldSpec[T]):
         *,
         shape: tuple[int, ...] = (),
         fill: Fill | None = None,
+        unit: str | _Unit | None = None,
     ) -> None:
-        super().__init__(key=key, shape=shape, fill=fill)
+        super().__init__(key=key, shape=shape, fill=fill, unit=unit)
 
 
 class Cell[T](FieldSpec[T]):
@@ -195,14 +233,20 @@ class Cell[T](FieldSpec[T]):
         matches `Frame.cell`.
         For an optional field, used only in batches; an individual record
         gets `None`.
+    unit : str or quantype.Unit, optional
+        For a quantity field, the unit of its values in the file:
+        a `Unit`, or a name or symbol quantype resolves for the field's kind
+        (`"hartree"`, `"Ha/a0"`). Overrides any unit system.
     """
 
     __slots__ = ()
     axis = "metadata"
     layout = "cell"
 
-    def __init__(self, *, fill: float | None = None) -> None:
-        super().__init__(key="Lattice", shape=(9,), fill=fill)
+    def __init__(
+        self, *, fill: float | None = None, unit: str | _Unit | None = None
+    ) -> None:
+        super().__init__(key="Lattice", shape=(9,), fill=fill, unit=unit)
 
 
 class Matrix3[T](FieldSpec[T]):
@@ -223,14 +267,24 @@ class Matrix3[T](FieldSpec[T]):
         Value given to all nine entries where the entry is absent.
         For an optional field, used only in batches; an individual record
         gets `None`.
+    unit : str or quantype.Unit, optional
+        For a quantity field, the unit of its values in the file:
+        a `Unit`, or a name or symbol quantype resolves for the field's kind
+        (`"hartree"`, `"Ha/a0"`). Overrides any unit system.
     """
 
     __slots__ = ()
     axis = "metadata"
     layout = "matrix3"
 
-    def __init__(self, key: str | None = None, *, fill: float | None = None) -> None:
-        super().__init__(key=key, shape=(9,), fill=fill)
+    def __init__(
+        self,
+        key: str | None = None,
+        *,
+        fill: float | None = None,
+        unit: str | _Unit | None = None,
+    ) -> None:
+        super().__init__(key=key, shape=(9,), fill=fill, unit=unit)
 
 
 def _namespace_annotations(namespace: dict[str, Any]) -> dict[str, Any]:
@@ -378,15 +432,97 @@ def _specifier(
     metadata: tuple[object, ...],
 ) -> FieldSpec[Any]:
     annotated = [item for item in metadata if isinstance(item, FieldSpec)]
+    units = [item for item in metadata if _is_unit(item)]
     if default is not None and annotated:
         reason = "a specifier both as the default and in Annotated"
     elif len(annotated) > 1:
         reason = "more than one specifier in Annotated"
     elif default is None and not annotated:
         reason = "no field specifier; give one as the default or in Annotated"
+    elif len(units) > 1:
+        reason = "more than one unit in Annotated"
     else:
-        return default if default is not None else annotated[0]
+        spec = default if default is not None else annotated[0]
+        if not units:
+            return spec
+        if spec.unit is not None:
+            reason = "both unit= and a unit in Annotated"
+        else:
+            spec = copy.copy(spec)
+            spec.unit = units[0]
+            return spec
     raise TypeError(f"{cls.__name__}.{field}: {reason}")
+
+
+def _is_unit(item: object) -> TypeGuard[_Unit]:
+    from oxyz._record_fields import is_unit
+
+    return is_unit(item)
+
+
+def check_units(units: object) -> str | None:
+    """Check a `units=` value without importing quantype; return its built-in name.
+
+    The name is that of the built-in system `units` names or is, or `None`
+    for a custom `UnitSystem`. Raises `ValueError` for a name that is not a
+    built-in system's, and `TypeError` for anything but a name or a
+    quantype `UnitSystem` subclass.
+    """
+    from oxyz._record_fields import in_quantype
+    from oxyz._schema_spec import UNIT_SYSTEMS
+
+    if isinstance(units, str):
+        if units not in UNIT_SYSTEMS:
+            raise ValueError(
+                f"units {units!r} is not a built-in unit system; use one "
+                f"of {', '.join(UNIT_SYSTEMS)}"
+            )
+        return units
+    if not (
+        isinstance(units, type)
+        and any(
+            base.__name__ == "UnitSystem" and in_quantype(base.__module__)
+            for base in units.__mro__[1:]
+        )
+    ):
+        raise TypeError(
+            f"units must be a built-in unit system's name or a quantype "
+            f"UnitSystem subclass, got {units!r}"
+        )
+    name = getattr(units, "name", None)
+    return name if in_quantype(units.__module__) and name in UNIT_SYSTEMS else None
+
+
+def system_label(units: str | type[UnitSystem]) -> str:
+    """Return how errors name checked `units`: a built-in by name, else its class."""
+    if isinstance(units, str):
+        return units
+    return check_units(units) or units.__name__
+
+
+def check_file_units(
+    units: str | type[UnitSystem] | None, schema: SchemaSpec | None
+) -> None:
+    """Raise `SchemaError` if a read's checked `units` and `schema.units` disagree.
+
+    A custom system never agrees with a schema, which can name only a
+    built-in one. quantype is not imported.
+    """
+    from oxyz._schema_match import SchemaError
+
+    named = None if schema is None else schema.units
+    if units is not None and named is not None and check_units(units) != named:
+        raise SchemaError(
+            f"units={system_label(units)!r} on the read and units: {named!r} "
+            "in the schema disagree"
+        )
+
+
+def system_key(
+    units: str | type[UnitSystem] | None,
+) -> str | type[UnitSystem] | None:
+    """Return a class default as compared across members: a built-in by name."""
+    return None if units is None else check_units(units) or units
 
 
 @dataclass_transform(
@@ -400,6 +536,7 @@ class RecordMeta(type):
     __record_fields__: tuple[tuple[str, FieldType, FieldSpec[Any]], ...]
     __record_keys__: dict[str, FieldSpec[Any]]
     __record_strict__: bool
+    __record_units__: str | type[UnitSystem] | None
 
     def __new__(
         mcls,
@@ -408,10 +545,16 @@ class RecordMeta(type):
         namespace: dict[str, Any],
         *,
         strict: bool | None = None,
+        units: str | type[UnitSystem] | None = None,
         **kwargs: object,
     ) -> RecordMeta:
         if strict is not None and not isinstance(strict, bool):
             raise TypeError(f"{name}: strict must be a bool, got {strict!r}")
+        if units is not None:
+            try:
+                check_units(units)
+            except (TypeError, ValueError) as error:
+                raise type(error)(f"{name}: {error}") from None
         namespace = dict(namespace)
         annotations = _namespace_annotations(namespace)
         root = not any(isinstance(base, RecordMeta) for base in bases)
@@ -430,6 +573,9 @@ class RecordMeta(type):
         if strict is None:
             strict = getattr(cls, "__record_strict__", False)
         cls.__record_strict__ = strict
+        if units is None:
+            units = getattr(cls, "__record_units__", None)
+        cls.__record_units__ = units
         cls.__record_keys__ = {field: key for field, _, key in fields}
         return cls
 
@@ -493,21 +639,31 @@ class Record(metaclass=RecordMeta):
         does not: a read treats the value as the wrong kind, and
         `from_frame` raises `oxyz.SchemaError`. Inherited from the base
         record.
+    units : str or quantype.UnitSystem, optional
+        Class keyword, as in `class MaceSample(Record, units="ase")`: the
+        unit system the record's dataset is stored in, a built-in system's
+        name or a `UnitSystem` class. It is the default for quantity fields
+        whose unit neither the field, the read's `units=` nor the schema's
+        `units` declares. Inherited from the base record.
 
     Raises
     ------
     TypeError
-        At class definition, naming the field: an unsupported annotation,
-        a specifier whose class differs from the annotation's, no
-        specifier or two, a width, shape or fill inconsistent with the
-        annotation, two fields with one key on one axis, a key that a
-        `SchemaSpec` would read as a pattern (`*`, `?`, `[` or a `re:`
-        prefix), a reserved field name or one starting with an underscore,
-        or a specifier with no annotation. From `__init__`, naming the
-        field: a wrong type or dtype.
+        At class definition: a `units` that is neither a string nor a
+        `UnitSystem` subclass, and, naming the field, an unsupported
+        annotation, a specifier whose class differs from the annotation's,
+        no specifier or two, a width, shape or fill inconsistent with the
+        annotation, a unit on a field that is not a quantity, a unit that
+        is neither a name nor a `Unit`, two units on one field (`unit=`
+        and `Annotated`, or two in `Annotated`), two fields with one key on
+        one axis, a key that a `SchemaSpec` would read as a pattern (`*`,
+        `?`, `[` or a `re:` prefix), a reserved field name or one starting
+        with an underscore, or a specifier with no annotation. From
+        `__init__`, naming the field: a wrong type or dtype.
     ValueError
-        From `__init__`, naming the field: a wrong width, shape or row
-        count, or a negative `n_atoms`.
+        At class definition, a `units` name that is not a built-in
+        system's. From `__init__`, naming the field: a wrong width, shape
+        or row count, or a negative `n_atoms`.
 
     Examples
     --------
@@ -552,7 +708,7 @@ class Record(metaclass=RecordMeta):
         return record
 
     @classmethod
-    def spec(cls) -> SchemaSpec:
+    def spec(cls, *, units: str | type[UnitSystem] | None = None) -> SchemaSpec:
         """Return the project-mode `SchemaSpec` that describes this record's fields.
 
         One rule per field, in declaration order: a field that is neither
@@ -562,16 +718,34 @@ class Record(metaclass=RecordMeta):
         without a fill has `absent="omit"`. The record's `strict` setting is
         not part of the spec.
 
+        A quantity field's rule carries its `quantity`, and its `unit` where
+        the field declares one: a name as given, a `Unit` by its name. The
+        spec's `units` is `units`, else the class default. A record read
+        with the spec needs no `units=` when the spec names a system or
+        every quantity field declares its unit.
+
         A plain read with this spec is not a record read. It fills where a
         record has `None`; under `conformance="warn"` it keeps a frame that
         lacks a required float field, filled with NaN, where a record read
         drops it; and a batch read with it raises when frames differ in an
         omitted field.
+
+        Raises
+        ------
+        ValueError
+            `units`, or the class default, is not a built-in system, by
+            name or as a class; or, naming the field, a declared `Unit`
+            whose name gives another unit of its kind, or none.
+        TypeError
+            `units` is neither a name nor a `UnitSystem` subclass.
         """
-        return spec_of(cls.__record_fields__)
+        written = cls.__record_units__ if units is None else units
+        return described_spec(cls.__name__, cls.__record_fields__, None, written)
 
     @classmethod
-    def from_frame(cls, frame: Frame) -> Self:
+    def from_frame(
+        cls, frame: Frame, *, units: str | type[UnitSystem] | None = None
+    ) -> Self:
         """Build a record from a frame, checking it against the record's fields.
 
         Each field's key is looked up in the frame's columns or metadata. An
@@ -579,26 +753,35 @@ class Record(metaclass=RecordMeta):
         field declared with `fill=`. An integer value is accepted for a
         float field, and converted, unless the record is `strict`.
 
+        `units` is the frame's unit system, as on `oxyz.read`: a quantity
+        field takes its own unit, else this system's, else the class
+        default's. A record without quantity fields checks it and ignores it.
+
         Arrays in the record are read-only. Those taken unchanged from the
         frame are views of its arrays, so a later write to the frame shows
         through the record; call `.copy()` on a field for an independent
-        array. String lists are copied.
+        array. A quantity converted to its field's system holds a copy.
+        String lists are copied.
 
         Raises
         ------
         oxyz.SchemaError
-            A required key is absent, or a value has the wrong kind, dtype,
-            width or shape. `name` is the key and `frame_index` is `None`.
+            A required key is absent, a value has the wrong kind, dtype,
+            width or shape, or a quantity field's unit cannot be resolved.
+            `name` is the key and `frame_index` is `None`.
         TypeError, ValueError
-            The frame's `n_atoms` is not a non-negative integer.
+            The frame's `n_atoms` is not a non-negative integer, or `units`
+            does not name a unit system.
         """
         from oxyz._record_fields import field_value
         from oxyz._schema_match import SchemaError
 
+        if units is not None:
+            check_units(units)
         strict = cls.__record_strict__
         _check_n_atoms(cls.__name__, frame.n_atoms)
         values: dict[str, object] = {"n_atoms": frame.n_atoms}
-        for name, field, key in cls.__record_fields__:
+        for name, field, key in resolved_fields(cls, units):
             stored = frame.columns if field.axis == "column" else frame.metadata
             try:
                 values[name] = field_value(
@@ -632,7 +815,7 @@ class Record(metaclass=RecordMeta):
         fields = cls.__record_fields__
         shown = [f"n_atoms={self.n_atoms}"]
         shown += [
-            f"{name}={field.summarise(getattr(self, name))}"
+            f"{name}={_summary.field_text(field.summarise, getattr(self, name))}"
             for name, field, _ in fields[: _summary._MAX_ENTRIES]  # noqa: SLF001 — shared repr limit
         ]
         elided = len(fields) - _summary._MAX_ENTRIES  # noqa: SLF001 — shared repr limit
@@ -702,3 +885,54 @@ def spec_of(
             )
             metadata.append(rule)
     return SchemaSpec(columns=tuple(columns), metadata=tuple(metadata), mode="project")
+
+
+@functools.lru_cache(maxsize=64)
+def resolved_fields(
+    record: type[Record], units: str | type[UnitSystem] | None
+) -> tuple[tuple[str, FieldType, FieldSpec[Any]], ...]:
+    """Return `record`'s fields with each quantity field's unit resolved.
+
+    The unit comes from the field, else `units`, else the class default, as
+    `resolve_fields` describes; a record without quantity fields gets its
+    fields as declared. `units` is already checked.
+    """
+    fields = record.__record_fields__
+    if not any(field.has_unit for _, field, _ in fields):
+        return fields
+    from oxyz._record_quantype import resolve_fields
+
+    return resolve_fields(
+        fields,
+        units=units,
+        schema=None,
+        defaults=((record, record.__record_units__, [n for n, _, _ in fields]),),
+        name=record.__name__,
+    )
+
+
+def described_spec(
+    name: str,
+    fields: tuple[tuple[str, FieldType, FieldSpec[Any]], ...],
+    union: UnionPlan | None,
+    units: str | type[UnitSystem] | None,
+) -> SchemaSpec:
+    """Return `spec_of`'s spec, with quantities, declared units and `units` written.
+
+    `units` is written as its built-in system's name; a custom system
+    raises `ValueError`. Without quantity fields, quantype is not imported.
+    `name` names the record or union in errors.
+    """
+    written = None if units is None else check_units(units)
+    if units is not None and written is None:
+        raise ValueError(
+            f"unit system {system_label(units)!r} is not built in, so a schema "
+            "cannot name it"
+        )
+    spec = dataclasses.replace(spec_of(fields, union), units=written)
+    if any(field.has_unit for _, field, _ in fields):
+        from oxyz._record_quantype import describe_quantities
+
+        members = 1 if union is None else len(union.members)
+        return describe_quantities(spec, fields, name=name, union=members > 1)
+    return spec

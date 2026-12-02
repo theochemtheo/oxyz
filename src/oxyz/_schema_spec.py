@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-__lazy_modules__ = ["json", "tomllib", "yaml"]
+__lazy_modules__ = ["collections.abc", "json", "oxyz._remote", "tomllib", "yaml"]
 
 import json
+import re
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, overload
@@ -12,6 +14,8 @@ import yaml
 
 from oxyz import _html, _summary
 from oxyz._lookup import NameLookup
+from oxyz._optional import Deferred
+from oxyz._remote import StorageOptions
 from oxyz._schema import (
     KIND_TO_LETTER,
     LETTER_TO_KIND,
@@ -21,15 +25,35 @@ from oxyz._schema import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from oxyz import _frames
+else:
+    _frames = Deferred("oxyz._frames")
 
-    from oxyz._frames import Compression
-    from oxyz._remote import StorageOptions
+# Expanding an alias imports its module; defining one imports nothing.
+type Compression = _frames.Compression
 
 # Whether a schema validates (reports) or projects (reshapes each frame).
 Mode = Literal["validate", "project"]
 # Whether a projection fills an absent optional entry or leaves it out of the frame.
 Absent = Literal["fill", "omit"]
+
+UNIT_SYSTEMS = ("atomistic", "ase", "metal", "real", "si", "cgs", "atomic")
+
+
+def _check_quantity(
+    name: str, kind: Kind, quantity: str | None, unit: str | None
+) -> None:
+    for attribute, value in (("quantity", quantity), ("unit", unit)):
+        if value is not None and not isinstance(value, str):
+            raise ValueError(
+                f"rule {name!r} declares {attribute} {value!r}, which is not a name"
+            )
+    if quantity is not None and kind is not Kind.REAL:
+        raise ValueError(
+            f"rule {name!r} declares quantity {quantity!r} but is not a REAL field"
+        )
+    if unit is not None and quantity is None:
+        raise ValueError(f"rule {name!r} declares unit {unit!r} without a quantity")
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +86,14 @@ class ColumnRule:
         out of the frame. `"omit"` needs no `fill` and takes precedence over
         one; a batch read cannot mix frames that have the field with frames
         that lack it. No effect on a required rule.
+    quantity
+        Name of the quantype kind the field holds (`"Force"`); REAL only.
+        A record read of the key as another kind raises `SchemaError`.
+    unit
+        Unit the file stores the field in, a name quantype resolves for the
+        kind; needs `quantity`. For a record's quantity field it beats any
+        unit system and must agree with the field's own unit. A plain read,
+        or a plain record field, ignores `quantity` and `unit`.
     """
 
     name: str
@@ -73,6 +105,11 @@ class ColumnRule:
     max: int | None = None
     fill: float | int | bool | str | None = None
     absent: Absent = "fill"
+    quantity: str | None = None
+    unit: str | None = None
+
+    def __post_init__(self) -> None:
+        _check_quantity(self.name, self.kind, self.quantity, self.unit)
 
     def __repr__(self) -> str:
         """Show the fields that differ from their defaults."""
@@ -103,6 +140,10 @@ class MetadataRule:
         See `ColumnRule.fill`.
     absent
         See `ColumnRule.absent`.
+    quantity
+        See `ColumnRule.quantity`.
+    unit
+        See `ColumnRule.unit`.
     """
 
     key: str
@@ -114,6 +155,11 @@ class MetadataRule:
     max: int | None = None
     fill: float | int | bool | str | None = None
     absent: Absent = "fill"
+    quantity: str | None = None
+    unit: str | None = None
+
+    def __post_init__(self) -> None:
+        _check_quantity(self.key, self.kind, self.quantity, self.unit)
 
     def __repr__(self) -> str:
         """Show the fields that differ from their defaults."""
@@ -170,6 +216,8 @@ def _column_rule(name: str, attrs: Mapping[str, Any]) -> ColumnRule:
         max=attrs.get("max"),
         fill=attrs.get("fill"),
         absent=_absent(attrs.get("absent", "fill")),
+        quantity=attrs.get("quantity"),
+        unit=attrs.get("unit"),
     )
 
 
@@ -185,6 +233,8 @@ def _metadata_rule(key: str, attrs: Mapping[str, Any]) -> MetadataRule:
         max=attrs.get("max"),
         fill=attrs.get("fill"),
         absent=_absent(attrs.get("absent", "fill")),
+        quantity=attrs.get("quantity"),
+        unit=attrs.get("unit"),
     )
 
 
@@ -218,12 +268,24 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
     mode
         `"validate"` reports deviations; `"project"` reshapes each frame to the
         declared fields.
+    units
+        Built-in unit system the file's quantities are stored in (`"ase"`),
+        or `None`. For a record read it must agree with the read's `units=`
+        and replaces the record's class default; a plain read ignores it.
     """
 
     columns: tuple[ColumnRule, ...] = ()
     metadata: tuple[MetadataRule, ...] = ()
     frame: FrameRule | None = None
     mode: Mode = "validate"
+    units: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.units is not None and self.units not in UNIT_SYSTEMS:
+            raise ValueError(
+                f"unknown unit system {self.units!r}; use one of "
+                f"{', '.join(UNIT_SYSTEMS)}"
+            )
 
     def __repr__(self) -> str:
         """Summarise each rule's type in extxyz letters; `?` marks optional."""
@@ -237,9 +299,10 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
         }
         frame = "" if self.frame is None else f", frame={self.frame!r}"
         mode = "" if self.mode == "validate" else f", mode={self.mode!r}"
+        units = "" if self.units is None else f", units={self.units!r}"
         return (
             f"SchemaSpec(columns={_summary.mapping_repr(columns, str)}, "
-            f"metadata={_summary.mapping_repr(metadata, str)}{frame}{mode})"
+            f"metadata={_summary.mapping_repr(metadata, str)}{frame}{mode}{units})"
         )
 
     def _repr_html_(self) -> str:
@@ -293,7 +356,7 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
         ----------
         data
             Mapping with optional `columns`, `metadata`, `frame`, and `mode`
-            keys.
+            and `units` keys.
 
         Returns
         -------
@@ -303,7 +366,8 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
         Raises
         ------
         ValueError
-            If `mode` is not `"validate"` or `"project"`.
+            If `mode` is not `"validate"` or `"project"`, `units` is not a
+            built-in unit system, or a rule's `quantity`/`unit` is invalid.
         """
         columns = tuple(
             _column_rule(name, attrs) for name, attrs in data.get("columns", {}).items()
@@ -318,7 +382,13 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
             raise ValueError(
                 f"unknown schema mode {mode!r}; use 'validate' or 'project'"
             )
-        return cls(columns=columns, metadata=metadata, frame=frame, mode=mode)
+        return cls(
+            columns=columns,
+            metadata=metadata,
+            frame=frame,
+            mode=mode,
+            units=data.get("units"),
+        )
 
     @classmethod
     def from_json(cls, text: str) -> SchemaSpec:
@@ -397,6 +467,8 @@ class SchemaSpec(NameLookup[ColumnRule, MetadataRule]):
         # Only when non-default, so a validate-mode spec renders without it.
         if self.mode != "validate":
             out["mode"] = self.mode
+        if self.units is not None:
+            out["units"] = self.units
         if self.columns:
             out["columns"] = {rule.name: _column_attrs(rule) for rule in self.columns}
         if self.metadata:
@@ -514,6 +586,10 @@ def _column_attrs(rule: ColumnRule) -> dict[str, Any]:
         attrs["fill"] = rule.fill
     if rule.absent == "omit":
         attrs["absent"] = "omit"
+    if rule.quantity is not None:
+        attrs["quantity"] = rule.quantity
+    if rule.unit is not None:
+        attrs["unit"] = rule.unit
     return attrs
 
 
@@ -531,6 +607,10 @@ def _metadata_attrs(rule: MetadataRule) -> dict[str, Any]:
         attrs["fill"] = rule.fill
     if rule.absent == "omit":
         attrs["absent"] = "omit"
+    if rule.quantity is not None:
+        attrs["quantity"] = rule.quantity
+    if rule.unit is not None:
+        attrs["unit"] = rule.unit
     return attrs
 
 
@@ -552,6 +632,27 @@ def _needs_quotes(name: str) -> bool:
     return not name.replace("_", "").isalnum()
 
 
+# An escape whose backslash is not itself escaped: an even run precedes it.
+_SURROGATE_PAIR = re.compile(
+    r"(?<!\\)((?:\\\\)*)\\u(d[89ab][0-9a-f]{2})\\u(d[c-f][0-9a-f]{2})"
+)
+
+
+def _quoted(value: str) -> str:
+    r"""Return `value` as a YAML double-quoted scalar.
+
+    JSON's escapes are YAML's, except a surrogate pair, which YAML reads as
+    two characters; it becomes YAML's `\U` escape of the one character.
+    """
+
+    def joined(found: re.Match[str]) -> str:
+        high, low = int(found[2], 16), int(found[3], 16)
+        point = 0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00)
+        return f"{found[1]}\\U{point:08x}"
+
+    return _SURROGATE_PAIR.sub(joined, json.dumps(value))
+
+
 def _flow(attrs: Mapping[str, Any]) -> str:
     parts = []
     for key, value in attrs.items():
@@ -560,8 +661,7 @@ def _flow(attrs: Mapping[str, Any]) -> str:
         elif isinstance(value, list):
             rendered = "[" + ", ".join(str(v) for v in value) + "]"
         elif isinstance(value, str) and key != "kind":
-            # json.dumps gives a double-quoted scalar, so YAML re-reads a string.
-            rendered = json.dumps(value)
+            rendered = _quoted(value)
         else:
             rendered = str(value)
         parts.append(f"{key}: {rendered}")
@@ -574,6 +674,8 @@ def render_yaml(spec: SchemaSpec, notes: Mapping[str, str] | None = None) -> str
     lines: list[str] = []
     if spec.mode != "validate":
         lines.append(f"mode: {spec.mode}")
+    if spec.units is not None:
+        lines.append(f"units: {spec.units}")
 
     def emit(section: str, entries: dict[str, dict[str, Any]]) -> None:
         if not entries:

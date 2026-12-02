@@ -1,17 +1,15 @@
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy", "oxyz._frames", "pathlib"]
+
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from pathlib import Path
+
+import numpy as np
 
 from oxyz import _html, _remote, _rust, _summary
+from oxyz._frames import Compression
 from oxyz._stats import AtomCountStats
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    import numpy as np
-
-    from oxyz._frames import Compression
 
 
 @dataclass(frozen=True, slots=True, eq=False)

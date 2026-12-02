@@ -22,7 +22,7 @@ import numpy as np
 
 from oxyz._frames import Frame
 from oxyz._project import enforce_projection, mismatched
-from oxyz._record import Record, spec_of
+from oxyz._record import Record, check_file_units, check_units, spec_of
 from oxyz._record_batch import RecordBatch, batch_class
 from oxyz._record_union import members_of, union_plan
 from oxyz._schema import KIND_TO_LETTER, Kind, column_sig, metadata_sig
@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     import numpy.typing as npt
+    from quantype.systems import UnitSystem
 
     from oxyz._batch import Batch
     from oxyz._record import FieldSpec, Fill
@@ -53,7 +54,8 @@ class Binding:
     It holds the read's plans, its spec and its casts. `target` is the
     class a batch read builds, or the sole member of a frame read's union;
     `record` is that sole member, `None` for a union of several. `fields`
-    are the union's merged fields, and `member_fields` each member's own.
+    are the union's merged fields, and `member_fields` each member's own,
+    with each quantity field's file unit resolved.
     """
 
     target: type | None
@@ -250,9 +252,10 @@ def bind(
     target: object,
     schema: SchemaSpec | str | Path | None = None,
     *,
+    units: str | type[UnitSystem] | None = None,
     batch: bool | None = None,
 ) -> Binding:
-    """Bind `target` for a read; `schema` describes the dataset.
+    """Bind `target` for a read; `schema` and `units` describe the dataset.
 
     `target` is a `Record` subclass or a union of sibling ones for a frame
     read, or a `RecordBatch` subclass or `RecordBatch[R]` for a batch read;
@@ -260,11 +263,18 @@ def bind(
     `RecordBatch[R]` binds as the class derived for it, and every spelling
     of one union binds as its members in order.
 
+    `units` names the file's unit system; each quantity field's file unit
+    is resolved here, as `resolve_fields` describes.
+
     Raises `TypeError` for any other `target`, naming the form to use, or
-    for a union `union_plan` rejects, and `SchemaError` where `schema`
-    disagrees with one of the fields, or its frame rule requires `Lattice`
-    and no field reads that key.
+    for a union `union_plan` rejects; `ValueError` or `TypeError` for
+    `units` that do not name a unit system; and `SchemaError` where
+    `units` and `schema.units` disagree, `schema` disagrees with one of the
+    fields, its frame rule requires `Lattice` and no field reads that key,
+    or a quantity field's unit cannot be resolved.
     """
+    if units is not None:
+        check_units(units)
     if _names_batch(target):
         generic = get_origin(target) is RecordBatch
         target = batch_class(target)
@@ -281,10 +291,11 @@ def bind(
         target = _members(target)
     if schema is not None and not isinstance(schema, SchemaSpec):
         schema = SchemaSpec.from_file(schema)
+    check_file_units(units, schema)
     if schema is not None and not _hashable(schema):
         # A spec built with lists reads like one built with tuples; it skips the cache.
-        return _bind.__wrapped__(target, schema)
-    return _bind(target, schema)
+        return _bind.__wrapped__(target, schema, units)
+    return _bind(target, schema, units)
 
 
 def _hashable(value: object) -> bool:
@@ -341,7 +352,9 @@ def _record_class(target: object) -> type[Record]:
 
 @functools.lru_cache(maxsize=64)
 def _bind(
-    target: tuple[type[Record], ...] | type, schema: SchemaSpec | None
+    target: tuple[type[Record], ...] | type,
+    schema: SchemaSpec | None,
+    units: str | type[UnitSystem] | None,
 ) -> Binding:
     if isinstance(target, tuple):
         members, built = target, target[0] if len(target) == 1 else None
@@ -356,6 +369,16 @@ def _bind(
         _check_lattice_read(name, fields, schema)
         if schema.frame is not None:
             spec = dataclasses.replace(spec, frame=schema.frame)
+    if any(field.has_unit for _, field, _ in fields):
+        from oxyz._record_quantype import resolve_fields
+
+        fields = resolve_fields(
+            fields,
+            units=units,
+            schema=schema,
+            defaults=tuple(zip(members, union.units, union.member_fields, strict=True)),
+            name=name,
+        )
     reported = _reported(fields, union)
     matching = frozenset(union.matching)
     by_name = {entry[0]: entry for entry in fields}

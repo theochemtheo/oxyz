@@ -6,6 +6,7 @@ import inspect
 import math
 import pickle
 import re
+import typing
 import warnings
 from pathlib import Path
 from typing import Annotated, Any
@@ -39,6 +40,7 @@ MAD = DATA / "mad_r2scan_sample.extxyz"
 type Array = npt.NDArray[np.float64]
 type Forces = Annotated[Column[Array], Column("REF_forces", width=3)]
 type Energy = Annotated[Meta[float | None], Meta("E", fill=0.0)]
+type Tree = str | list[Tree]
 
 
 class MaceSample(Record):
@@ -123,6 +125,21 @@ def test_declared_specifier_is_left_unbound():
 
     assert One.energy is not spec
     assert (spec.name, spec.owner, spec.key) == (None, None, None)
+
+
+def test_a_specifier_subclass_need_not_pass_a_unit():
+    class Charge(oxyz.FieldSpec[float]):
+        axis = "metadata"
+
+        def __init__(self, key: str | None = None) -> None:
+            super().__init__(key=key, fill=None)
+
+    assert Charge("charge").unit is None
+
+
+@pytest.mark.parametrize("spec", [oxyz.FieldSpec, Column, Meta, Cell, Matrix3])
+def test_specifier_annotations_resolve_at_runtime(spec: type[Any]):
+    assert "unit" in typing.get_type_hints(spec.__init__)
 
 
 def test_inherited_key_is_the_base_object():
@@ -273,6 +290,97 @@ def test_strict_is_inherited():
     assert (MaceSample.__record_strict__, Record.__record_strict__) == (False, False)
 
 
+def test_class_units_on_a_plain_record_are_validated_only():
+    class S(Record, units="ase"):
+        energy: Meta[float] = Meta()
+
+    class T(S):
+        pass
+
+    assert (S.__record_units__, T.__record_units__) == ("ase", "ase")
+    assert (MaceSample.__record_units__, Record.__record_units__) == (None, None)
+    assert oxyz.read(MAD, 0, record=S).energy == oxyz.read(MAD, 0).metadata["energy"]
+    with pytest.raises(ValueError, match=r"^U: units 'imperial' .*atomistic, ase"):
+        type("U", (Record,), {}, units="imperial")
+    with pytest.raises(TypeError, match=r"^U: units must be"):
+        type("U", (Record,), {}, units=int)
+
+
+def test_read_units_on_a_plain_record_are_validated_only(tmp_path):
+    class S(Record):
+        energy: Meta[float] = Meta()
+
+    raw = oxyz.read(MAD, 0).metadata["energy"]
+    assert oxyz.read(MAD, 0, record=S, units="atomic").energy == raw
+    assert bind(S, units="ase") is bind(S, units="ase")
+    bad = tmp_path / "unparseable.xyz"
+    bad.write_text("not an atom count\n")
+    with pytest.raises(ValueError, match=r"^units 'ASE' .*atomistic, ase"):
+        oxyz.read(bad, record=S, units="ASE")
+    with pytest.raises(TypeError, match=r"^units must be"):
+        oxyz.read_batch(bad, record=oxyz.RecordBatch[S], units=int)  # ty: ignore[no-matching-overload]
+    with pytest.raises(ValueError, match="record="):
+        oxyz.read(MAD, 0, units="ase")  # ty: ignore[no-matching-overload]
+
+
+def test_units_on_a_plain_records_constructors_and_spec_are_validated_only():
+    class S(Record):
+        energy: Meta[float] = Meta()
+
+    class Named(S, units="atomic"): ...
+
+    frame = oxyz.read(MAD, 0)
+    assert S.from_frame(frame, units="ase") == S.from_frame(frame)
+    batch = oxyz.read_batch(MAD, slice(0, 3), schema=S.spec())
+    plain = oxyz.RecordBatch[S].from_batch(batch)
+    assert oxyz.RecordBatch[S].from_batch(batch, units="atomic") == plain
+    assert S.spec(units="ase") == dataclasses.replace(S.spec(), units="ase")
+    assert oxyz.RecordBatch[S].spec(units="ase").units == "ase"
+    assert (S.spec().units, Named.spec().units) == (None, "atomic")
+    assert Named.spec(units="ase").units == "ase"
+    with pytest.raises(ValueError, match=r"^units 'ASE' .*atomistic, ase"):
+        S.from_frame(frame, units="ASE")
+    with pytest.raises(TypeError, match=r"^units must be"):
+        oxyz.RecordBatch[S].from_batch(batch, units=int)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(ValueError, match=r"^units 'imperial'"):
+        S.spec(units="imperial")
+
+
+class _LookalikeUnit:
+    """A class named like quantype's `Unit`, from a package that is not quantype."""
+
+    __module__ = "quantype_ext"
+
+
+_LookalikeUnit.__name__ = "Unit"
+
+
+class _LookalikeSystemBase:
+    __module__ = "quantypes.systems"
+
+
+_LookalikeSystemBase.__name__ = "UnitSystem"
+
+
+class _LookalikeSystem(_LookalikeSystemBase):
+    pass
+
+
+class _LookalikeValue:
+    __module__ = "quantypes"
+
+
+def test_only_quantypes_own_modules_count_as_quantype():
+    class S(Record):
+        e: Annotated[Meta[float], Meta(), _LookalikeUnit()]
+
+    assert S.e.unit is None
+    with pytest.raises(TypeError, match=r"^U: units must be"):
+        type("U", (Record,), {}, units=_LookalikeSystem)
+    with pytest.raises(TypeError, match=r"^Bad\.e: .*not a supported field type"):
+        define("e: Meta[_LookalikeValue] = Meta()")
+
+
 def test_unknown_class_keyword_is_rejected():
     with pytest.raises(TypeError, match="takes no keyword arguments"):
         type("X", (Record,), {}, extra="forbid")
@@ -323,6 +431,7 @@ def test_an_unresolved_mixin_annotation_is_a_class_definition_error():
 
 DEFINITION_ERRORS = [
     ("unsupported", "energy: Meta[complex] = Meta()", "energy", "not a supported"),
+    ("recursive-alias", "data: Meta[Tree] = Meta()", "data", "not a supported"),
     ("plain-annotation", "energy: float = Meta()", "energy", r"is not Meta\["),
     ("mismatched", "energy: Meta[float] = Column()", "energy", r"is not Column\["),
     ("unevaluable", "energy: Meta[float, int] = Meta()", "energy", "arguments"),
@@ -1251,6 +1360,29 @@ def test_a_disagreeing_schema_fails_before_the_file_is_opened(
     assert (e.value.name, e.value.frame_index) == (key, None)
     with pytest.raises(SchemaError):
         oxyz.iread(unparseable(tmp_path), record=record, schema=schema)
+
+
+def test_read_and_schema_units_that_disagree_fail_before_the_file_is_opened(
+    tmp_path: Path,
+):
+    class Plain(Record):
+        energy: Meta[float] = Meta("REF_energy")
+
+    schema = SchemaSpec(units="atomic")
+    message = "units='ase' on the read and units: 'atomic' in the schema disagree"
+    with pytest.raises(SchemaError, match=re.escape(message)) as e:
+        oxyz.read(unparseable(tmp_path), record=Plain, schema=schema, units="ase")
+    assert (e.value.name, e.value.frame_index) == (None, None)
+    with pytest.raises(SchemaError, match=re.escape(message)):
+        oxyz.read_batch(
+            unparseable(tmp_path),
+            record=oxyz.RecordBatch[Plain],
+            schema=schema,
+            units="ase",
+        )
+    assert oxyz.read(MACE, 0, record=Plain, schema=schema, units="atomic") == (
+        oxyz.read(MACE, 0, record=Plain)
+    )
 
 
 def test_an_int_schema_rule_binds_to_a_lax_float_field():

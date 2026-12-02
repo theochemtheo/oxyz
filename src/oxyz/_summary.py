@@ -33,6 +33,14 @@ def summarise(value: object) -> str:
     return type(value).__name__
 
 
+def field_text(render: Callable[[object], str], value: object) -> str:
+    """Render one field for a repr; a field that cannot shows its type name."""
+    try:
+        return render(value)
+    except Exception:  # noqa: BLE001  a repr must render whatever it holds
+        return type(value).__name__
+
+
 def mapping_repr[V](
     mapping: Mapping[str, V], render: Callable[[V], str] = summarise
 ) -> str:

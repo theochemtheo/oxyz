@@ -55,6 +55,12 @@ point, not proof that every observed frame validates against it.
 Specs also round-trip through dictionaries, JSON and YAML. `from_file` reads
 JSON, YAML and TOML; `to_file` writes JSON or YAML, not TOML.
 
+A spec can also record physical units: a top-level `units` names a built-in
+unit system (`ase`), and a REAL rule may carry `quantity` (a quantype kind,
+`Force`) and a `unit`, which needs `quantity`. Loading such a spec does not need
+quantype. A plain read leaves values as written; a record read uses them as
+described under [physical units](typed-records.md#physical-units).
+
 ## Validate without changing values
 
 Validation checks exact kinds, column widths and scalar/vector metadata shapes

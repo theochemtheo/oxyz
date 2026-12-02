@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from oxyz._frames import Frame
     from oxyz._record import Record
     from oxyz._record_batch import RecordBatch
+    from oxyz._record_fields import FieldType
     from oxyz._scan import FrameIndex
     from oxyz._schema import ColumnSchema, MetadataSchema, Schema
     from oxyz._schema_spec import ColumnRule, MetadataRule, SchemaSpec
@@ -169,23 +170,63 @@ def batch(obj: Batch) -> str:
     )
 
 
+def _unit(unit: str) -> str:
+    return f" {html.escape(unit)}" if unit else ""
+
+
 def record(obj: Record) -> str:
-    values = {name: getattr(obj, name) for name, _, _ in type(obj).__record_fields__}
+    fields = {name: field for name, field, _ in type(obj).__record_fields__}
     return _page(
         type(obj).__name__,
         [f"{obj.n_atoms} atoms"],
-        _fields("fields", "value", values, value_text),
+        _typed_fields("value", obj, fields, value_text, rows=None),
     )
 
 
 def record_batch(obj: RecordBatch[Any]) -> str:
-    fields = type(obj).__batch_layout__.fields
-    values = {name: getattr(obj, name) for name in fields}
     return _page(
         type(obj).__name__,
         [f"{obj.n_frames} frames", _atoms(obj.n_atoms, obj.total_atoms)],
-        _fields("fields", "preview", values, rows_text),
+        # One row past the preview, so `rows_text` still marks the rest.
+        _typed_fields(
+            "preview",
+            obj,
+            type(obj).__batch_layout__.fields,
+            rows_text,
+            rows=PREVIEW_ROWS + 1,
+        ),
     )
+
+
+def _typed_fields(
+    last: str,
+    obj: object,
+    fields: Mapping[str, FieldType],
+    format_: Callable[[object], str],
+    *,
+    rows: int | None,
+) -> str:
+    """Tabulate a record's or record batch's fields, each cell rendering alone."""
+
+    def shown(field: FieldType, value: object) -> str:
+        try:
+            numbers, unit = field.shown(value, rows)
+        except Exception:  # noqa: BLE001  a notebook repr must render whatever it holds
+            return html.escape(type(value).__name__)
+        return _cell(format_, numbers) + _unit(unit)
+
+    body = []
+    for name, field in fields.items():
+        value = getattr(obj, name)
+        body.append(
+            [
+                html.escape(name),
+                _cell(lambda v, f=field: dtype_text(f.outline(v)), value),
+                _cell(lambda v, f=field: shape_text(f.outline(v)), value),
+                shown(field, value),
+            ]
+        )
+    return _table("fields", ["name", "dtype", "shape", last], body)
 
 
 def schema(obj: Schema) -> str:
@@ -234,36 +275,44 @@ def spec(obj: SchemaSpec) -> str:
             for value in (rule.count, rule.min, rule.max, rule.fill)
         ]
 
-    columns = [
-        [
-            html.escape(r.name),
-            html.escape(column_sig(r.kind, r.width)),
-            "yes" if r.required else "no",
-            *bounds(r),
-            "omit" if r.absent == "omit" else "",
+    def table(
+        caption: str, rules: list[tuple[str, str, ColumnRule | MetadataRule]]
+    ) -> str:
+        quantities = any(rule.quantity is not None for _, _, rule in rules)
+        header = ["name", "type", "required", "count", "min", "max", "fill", "absent"]
+        body = [
+            [
+                html.escape(name),
+                html.escape(sig),
+                "yes" if r.required else "no",
+                *bounds(r),
+                "omit" if r.absent == "omit" else "",
+                *(
+                    [html.escape(r.quantity or ""), html.escape(r.unit or "")]
+                    if quantities
+                    else []
+                ),
+            ]
+            for name, sig, r in rules
         ]
-        for r in obj.columns
-    ]
-    metadata = [
-        [
-            html.escape(r.key),
-            html.escape(metadata_sig(r.kind, r.shape)),
-            "yes" if r.required else "no",
-            *bounds(r),
-            "omit" if r.absent == "omit" else "",
-        ]
-        for r in obj.metadata
-    ]
-    header = ["name", "type", "required", "count", "min", "max", "fill", "absent"]
+        if quantities:
+            header += ["quantity", "unit"]
+        return _table(caption, header, body)
+
     frame_line = (
         "" if obj.frame is None else f"<p>frame: {html.escape(repr(obj.frame))}</p>"
     )
     return _page(
         "SchemaSpec",
-        [obj.mode],
+        [obj.mode, *([] if obj.units is None else [f"units: {obj.units}"])],
         frame_line,
-        _table("columns", header, columns),
-        _table("metadata", header, metadata),
+        table(
+            "columns", [(r.name, column_sig(r.kind, r.width), r) for r in obj.columns]
+        ),
+        table(
+            "metadata",
+            [(r.key, metadata_sig(r.kind, r.shape), r) for r in obj.metadata],
+        ),
     )
 
 

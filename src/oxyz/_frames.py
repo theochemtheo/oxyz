@@ -1,25 +1,45 @@
 from __future__ import annotations
 
+__lazy_modules__ = [
+    "collections.abc",
+    "oxyz._record",
+    "oxyz._schema_match",
+    "oxyz._schema_spec",
+    "pathlib",
+]
+
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast, overload
 
 import numpy as np
 
 from oxyz import _convert, _html, _remote, _rust, _summary
 from oxyz._lookup import NameLookup
+from oxyz._optional import Deferred
+from oxyz._record import Record
+from oxyz._schema_match import CompiledSpec, Conformance
+from oxyz._schema_spec import Mode, SchemaSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Sequence
-    from pathlib import Path
+    import ase as _ase
+    import typing_extensions as _typing_extensions
+    from quantype import systems as _quantype_systems
 
-    from ase import Atoms
-    from typing_extensions import TypeForm
-
-    from oxyz._record import Record
-    from oxyz._record_bind import Binding
+    from oxyz import _record_bind
     from oxyz._rust import ProjectedFrame, ProjectionPlan
-    from oxyz._schema_match import CompiledSpec, Conformance
-    from oxyz._schema_spec import Mode, SchemaSpec
+else:
+    _quantype_systems = Deferred("quantype.systems")
+    _ase = Deferred("ase")
+    _typing_extensions = Deferred("typing_extensions")
+    _record_bind = Deferred("oxyz._record_bind")
+
+# Expanding an alias imports its module; defining one imports nothing.
+type Atoms = _ase.Atoms
+type Binding = _record_bind.Binding
+type TypeForm[T] = _typing_extensions.TypeForm[T]
+type UnitSystem = _quantype_systems.UnitSystem
 
 ColumnValues = np.ndarray | list[str] | list[list[str]]
 """A per-atom column's values: an array for numeric/bool data, `list[str]` for
@@ -169,6 +189,7 @@ def read[R: Record](
     record: TypeForm[R],
     threads: int | None = ...,
     schema: SchemaSpec | str | Path | None = ...,
+    units: str | type[UnitSystem] | None = ...,
     conformance: Conformance = ...,
     compression: Compression = ...,
     member: str | None = ...,
@@ -184,6 +205,7 @@ def read[R: Record](
     record: TypeForm[R],
     threads: int | None = ...,
     schema: SchemaSpec | str | Path | None = ...,
+    units: str | type[UnitSystem] | None = ...,
     conformance: Conformance = ...,
     compression: Compression = ...,
     member: str | None = ...,
@@ -199,6 +221,7 @@ def read[R: Record](
     record: TypeForm[R],
     threads: int | None = ...,
     schema: SchemaSpec | str | Path | None = ...,
+    units: str | type[UnitSystem] | None = ...,
     conformance: Conformance = ...,
     compression: Compression = ...,
     member: str | None = ...,
@@ -214,6 +237,7 @@ def read(
     record: None = ...,
     threads: int | None = ...,
     schema: SchemaSpec | str | Path | None = ...,
+    units: None = ...,
     conformance: Conformance = ...,
     mode: Mode | None = ...,
     compression: Compression = ...,
@@ -230,6 +254,7 @@ def read(
     record: None = ...,
     threads: int | None = ...,
     schema: SchemaSpec | str | Path | None = ...,
+    units: None = ...,
     conformance: Conformance = ...,
     mode: Mode | None = ...,
     compression: Compression = ...,
@@ -246,6 +271,7 @@ def read(
     record: None = ...,
     threads: int | None = ...,
     schema: SchemaSpec | str | Path | None = ...,
+    units: None = ...,
     conformance: Conformance = ...,
     mode: Mode | None = ...,
     compression: Compression = ...,
@@ -261,6 +287,7 @@ def read[R: Record](  # noqa: PLR0913  the index/schema/projection/source option
     record: TypeForm[R] | None = None,
     threads: int | None = None,
     schema: SchemaSpec | str | Path | None = None,
+    units: str | type[UnitSystem] | None = None,
     conformance: Conformance = "required",
     mode: Mode | None = None,
     compression: Compression = "infer",
@@ -313,6 +340,13 @@ def read[R: Record](  # noqa: PLR0913  the index/schema/projection/source option
     schema
         A `SchemaSpec`, or a path to a `.json`/`.yaml`/`.toml` schema file,
         validated against each frame. See `oxyz.SchemaSpec`.
+    units
+        With `record`, the unit system the file's quantities are stored in:
+        a quantype `UnitSystem` class or a built-in system's name
+        (`"ase"`, `"atomistic"`, `"metal"`, `"real"`, `"si"`, `"cgs"`,
+        `"atomic"`). Each quantity field without a unit of its own is read
+        in that system's unit for its kind. It must agree with the schema's
+        `units`, and either replaces the record class's `units`.
     conformance
         How a schema deviation is handled: `"strict"`, `"required"` (default),
         or `"warn"`.
@@ -348,17 +382,20 @@ def read[R: Record](  # noqa: PLR0913  the index/schema/projection/source option
         With `record`, under `conformance="strict"` or `"required"`: a frame
         lacks a required field or has one of the wrong kind, with the frame
         index and key, or no member of a union admits it. Before reading:
-        `schema` disagrees with the record, or its frame rule requires
-        `Lattice` and no field reads it.
+        `schema` disagrees with the record, its frame rule requires
+        `Lattice` and no field reads it, or a quantity field's unit is
+        undeclared, unknown, of another kind or given inconsistently.
     IndexError
         An integer `index` is out of range; with `record`, it names a frame
         dropped under `conformance="warn"`.
     TypeError
         `record` is not a `Record` subclass or a union of sibling ones that
         agree on their shared keys and tell each frame apart; a
-        `RecordBatch` class is for `read_batch`.
+        `RecordBatch` class is for `read_batch`; `units` is neither a
+        name nor a `UnitSystem` class.
     ValueError
-        `mode` is given with `record`.
+        `mode` is given with `record`; `units` is given without `record`, or
+        names no built-in system (names are lowercase).
 
     Examples
     --------
@@ -377,7 +414,7 @@ def read[R: Record](  # noqa: PLR0913  the index/schema/projection/source option
     if record is not None:
         from oxyz._select import read_records
 
-        binding = _bind_record(record, schema, mode)
+        binding = _bind_record(record, schema, mode, units=units)
         return cast(
             "R | list[R]",
             read_records(
@@ -391,6 +428,7 @@ def read[R: Record](  # noqa: PLR0913  the index/schema/projection/source option
                 storage_options=storage_options,
             ),
         )
+    _require_record_for_units(units)
     _require_schema_for_mode(schema, mode)
     if isinstance(index, str):
         index = parse_index(index)
@@ -439,6 +477,7 @@ def iread[R: Record](
     *,
     record: TypeForm[R],
     schema: SchemaSpec | str | Path | None = ...,
+    units: str | type[UnitSystem] | None = ...,
     conformance: Conformance = ...,
     compression: Compression = ...,
     member: str | None = ...,
@@ -453,6 +492,7 @@ def iread(
     *,
     record: None = ...,
     schema: SchemaSpec | str | Path | None = ...,
+    units: None = ...,
     conformance: Conformance = ...,
     mode: Mode | None = ...,
     compression: Compression = ...,
@@ -467,6 +507,7 @@ def iread[R: Record](  # noqa: PLR0913  the index/schema/projection/source optio
     *,
     record: TypeForm[R] | None = None,
     schema: SchemaSpec | str | Path | None = None,
+    units: str | type[UnitSystem] | None = None,
     conformance: Conformance = "required",
     mode: Mode | None = None,
     compression: Compression = "infer",
@@ -494,6 +535,8 @@ def iread[R: Record](  # noqa: PLR0913  the index/schema/projection/source optio
         first.
     schema
         A `SchemaSpec`, or a path to a schema file; see `read`.
+    units
+        With `record`, the file's unit system; see `read`.
     conformance
         How a schema deviation is handled; see `read`.
     mode
@@ -517,14 +560,14 @@ def iread[R: Record](  # noqa: PLR0913  the index/schema/projection/source optio
     oxyz.ParseError
         On malformed input, carrying the frame index and location.
     oxyz.SchemaError
-        With `record`, as for `read`. A disagreeing `schema` raises from
-        this call, before any frame is read.
+        With `record`, as for `read`. A disagreeing `schema` or an
+        unresolvable unit raises from this call, before any frame is read.
     TypeError
         `record` is not a `Record` subclass or a union of sibling ones that
         agree on their shared keys and tell each frame apart; a
-        `RecordBatch` class is for `read_batch`.
+        `RecordBatch` class is for `read_batch`; `units` as for `read`.
     ValueError
-        `mode` is given with `record`.
+        `mode` is given with `record`; `units` as for `read`.
 
     Examples
     --------
@@ -537,7 +580,7 @@ def iread[R: Record](  # noqa: PLR0913  the index/schema/projection/source optio
     if record is not None:
         from oxyz._select import iread_records
 
-        binding = _bind_record(record, schema, mode)
+        binding = _bind_record(record, schema, mode, units=units)
         return cast(
             "Iterator[R]",
             iread_records(
@@ -550,6 +593,7 @@ def iread[R: Record](  # noqa: PLR0913  the index/schema/projection/source optio
                 storage_options=storage_options,
             ),
         )
+    _require_record_for_units(units)
     _require_schema_for_mode(schema, mode)
     if isinstance(index, str):
         index = parse_index(index)
@@ -605,6 +649,7 @@ def _bind_record(
     schema: SchemaSpec | str | Path | None,
     mode: Mode | None,
     *,
+    units: str | type[UnitSystem] | None,
     batch: bool = False,
 ) -> Binding:
     from oxyz._record_bind import bind
@@ -613,7 +658,15 @@ def _bind_record(
         raise ValueError(
             "mode= cannot be combined with record=: a record read always projects"
         )
-    return bind(record, schema, batch=batch)
+    return bind(record, schema, units=units, batch=batch)
+
+
+def _require_record_for_units(units: object) -> None:
+    if units is not None:
+        raise ValueError(
+            "units= needs record=: it names the unit system a record's quantity "
+            "fields are read in"
+        )
 
 
 def _projection(

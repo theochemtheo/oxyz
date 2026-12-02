@@ -39,7 +39,8 @@ uv run --no-sync pytest tests
 ```
 
 This assumes the built wheel is already in `dist/`. ASE-only adds `--extra ase`
-to the sync; S3-only adds `--group s3-test --extra s3`. Base adds neither.
+to the sync; S3-only adds `--group s3-test --extra s3`; quantype-only adds
+`--extra quantype`. Base adds none of them.
 `--no-install-project` prevents a checkout rebuild, `--no-deps` preserves the
 chosen tier, and `--no-sync` keeps the installed wheel when tests run. Do not
 replace the last command with ordinary `uv run pytest`: that could resynchronise

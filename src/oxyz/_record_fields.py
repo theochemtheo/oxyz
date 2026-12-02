@@ -10,6 +10,7 @@ from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
+    ClassVar,
     Literal,
     TypeAliasType,
     Union,
@@ -63,7 +64,10 @@ class FieldType:
 
     The frame form describes a record's value; the batch form (`batch_form`)
     the value a batch holds, with a leading frame axis on per-frame fields.
+    `has_unit` marks a type whose file unit is resolved at binding.
     """
+
+    has_unit: ClassVar[bool] = False
 
     kind: Kind
     axis: Literal["column", "metadata"]
@@ -131,6 +135,10 @@ class FieldType:
             return column_sig(self.kind, self.width)
         return metadata_sig(self.kind, self.shape)
 
+    def declaration(self) -> str:
+        """Describe the field as declared, for diagnostics: its signature here."""
+        return self.signature()
+
     def takes(self, kind: Kind | None, *, strict: bool) -> bool:
         """Report whether a value of `kind` fits this field.
 
@@ -184,15 +192,18 @@ class FieldType:
             and optional == own_optional
         )
 
-    def filled(self, fill: Fill, *, rows: int) -> object:
-        """Return `fill` as a value of this form; `rows` sizes a leading row axis."""
+    def filled(self, fill: Fill, *, rows: int, owned: bool = True) -> object:
+        """Return `fill` as a value of this form; `rows` sizes a leading row axis.
+
+        Unless `owned`, an array comes back read-only.
+        """
         dims = self._stored_shape(rows)
         if self.kind == Kind.STR:
             return _repeated(fill, dims)
         if not dims:
             return _SCALAR_TYPES[self.kind](fill)
         full = np.full(dims, fill, dtype=_DTYPES[self.kind])
-        return self._cast_array(full, owned=True)
+        return self._cast_array(full, owned=owned)
 
     def empty(self) -> object:
         """Return a zero-row value of the batch form."""
@@ -210,6 +221,17 @@ class FieldType:
         if isinstance(value, (np.ndarray, list)):
             return _summary.summarise(value)
         return repr(value)
+
+    def shown(self, value: object, rows: int | None = None) -> tuple[object, str]:  # noqa: ARG002 — an array is shown whole
+        """Return the numbers a notebook shows for a value, and their unit or `""`.
+
+        With `rows`, only an array's first `rows` rows need be returned.
+        """
+        return value, ""
+
+    def outline(self, value: object) -> object:
+        """Return a value with the dtype and shape a notebook shows for `value`."""
+        return value
 
     def _promotes(self, kind: Kind | None) -> bool:
         return kind == Kind.INT and self.kind == Kind.REAL
@@ -298,14 +320,12 @@ def field_value(
             return None
         if spec.fill is None:
             raise SchemaError(f"{field.axis} {key!r}: missing (required)", name=key)
-        value = field.filled(spec.fill, rows=rows)
-        if isinstance(value, np.ndarray) and not owned:
-            value.flags.writeable = False
-        return value
+        return field.filled(spec.fill, rows=rows, owned=owned)
     raw = stored[key]
     if not checked:
         return field.cast(raw, owned=owned)
     _check_signature(field, key, raw, strict=strict)
+    _check_dtype(field, key, raw)
     value = field.cast(raw, owned=owned)
     try:
         field.check(value, rows=rows if field.axis == "column" else None)
@@ -316,6 +336,7 @@ def field_value(
 
 def batch_value(
     field: FieldType,
+    batched: FieldType,
     spec: FieldSpec[Any],
     stored: Mapping[str, object],
     *,
@@ -324,7 +345,8 @@ def batch_value(
 ) -> tuple[object, bool]:
     """Look a field's key up in a plain batch's `stored` values and cast it.
 
-    Returns the batch-form value, read-only, and whether the key was there.
+    `batched` is `field.batched()`. Returns the batch-form value, read-only,
+    and whether the key was there.
     An absent key gives the field's fill over `rows` rows, NaN for an
     optional REAL field declared without one. A stored value must have the
     field's kind, an integer satisfying a REAL field unless `strict`, its
@@ -333,7 +355,6 @@ def batch_value(
     """
     key = spec.key
     assert key is not None  # noqa: S101 — type-narrowing only
-    batched = field.batched()
     where = f"{field.axis} {key!r}"
     if key not in stored:
         fill = field.batch_fill(spec.fill)
@@ -344,10 +365,7 @@ def batch_value(
                 else "missing (required)"
             )
             raise SchemaError(f"{where}: {reason}", name=key)
-        value = batched.filled(fill, rows=rows)
-        if isinstance(value, np.ndarray):
-            value.flags.writeable = False
-        return value, False
+        return batched.filled(fill, rows=rows, owned=False), False
     raw = stored[key]
     found = _stored_kind(raw)
     if not field.takes(found, strict=strict):
@@ -361,6 +379,7 @@ def batch_value(
             f"{field.strict_note(found)}",
             name=key,
         )
+    _check_dtype(field, key, raw)
     try:
         shape = batched._stored_shape(rows)  # noqa: SLF001 — same module
         if isinstance(raw, np.ndarray) and raw.shape != shape:
@@ -370,6 +389,22 @@ def batch_value(
     except (TypeError, ValueError) as error:
         raise SchemaError(f"{where}: {error}", name=key) from None
     return value, True
+
+
+def _check_dtype(field: FieldType, key: str, raw: object) -> None:
+    """Raise unless a stored array has the field's dtype, or promotes to it.
+
+    Checked before the cast, which may convert to the field's dtype.
+    """
+    if not isinstance(raw, np.ndarray) or field.kind not in _DTYPES:
+        return
+    expected = _DTYPES[field.kind]
+    promotes = field._promotes(_NUMPY_KINDS.get(raw.dtype.kind))  # noqa: SLF001 — same module
+    if raw.dtype != expected and not promotes:
+        raise SchemaError(
+            f"{field.axis} {key!r}: expected dtype {expected}, got {raw.dtype}",
+            name=key,
+        )
 
 
 def _stored_kind(raw: object) -> Kind | None:
@@ -452,7 +487,19 @@ def field_type(annotation: object, spec: FieldSpec[Any]) -> FieldType:
             f"the class of its specifier"
         )
     (value,) = get_args(annotation)
+    if _holds_unit(value):
+        name = type(spec).__name__
+        raise TypeError(
+            f"a unit inside {name}[...] is not read; write "
+            f"Annotated[{name}[...], unit] or {name}(unit=...)"
+        )
     value, optional = _strip_none(_bare(value))
+    if _from_quantype(value):
+        from oxyz._record_quantype import quantity_field
+
+        return quantity_field(value, spec, optional=optional)
+    if spec.unit is not None:
+        raise TypeError(f"a unit is given, but {annotation!r} is not a quantity")
     found = _describe(value)
     if found is None or found not in _allowed_forms(spec):
         raise _unsupported(annotation, spec)
@@ -468,6 +515,50 @@ def field_type(annotation: object, spec: FieldSpec[Any]) -> FieldType:
         shape=spec.shape,
         optional=optional,
         layout=spec.layout,
+    )
+
+
+def _holds_unit(value: object, expanding: frozenset[object] = frozenset()) -> bool:
+    """Whether a value type carries a unit in `Annotated` anywhere within it.
+
+    `expanding` holds the aliases being expanded, so a recursive alias ends.
+    """
+    alias = value if isinstance(value, TypeAliasType) else get_origin(value)
+    if isinstance(alias, TypeAliasType):
+        if alias in expanding:
+            return False
+        expanding |= {alias}
+    bare, metadata = unwrap(value)
+    return any(is_unit(item) for item in metadata) or any(
+        _holds_unit(arg, expanding) for arg in get_args(bare)
+    )
+
+
+def is_unit(item: object) -> bool:
+    """Whether `item` is a quantype `Unit`, without importing quantype."""
+    return _derives(type(item), "Unit")
+
+
+def _from_quantype(value: object) -> bool:
+    """Whether a value type is quantype's, or a quantity of any catalogue."""
+    return any(
+        in_quantype(getattr(candidate, "__module__", None))
+        or _derives(candidate, "Quantity")
+        for candidate in (value, get_origin(value))
+    )
+
+
+def _derives(cls: object, name: str) -> bool:
+    """Whether `cls` is or subclasses quantype's class `name`."""
+    return isinstance(cls, type) and any(
+        base.__name__ == name and in_quantype(base.__module__) for base in cls.__mro__
+    )
+
+
+def in_quantype(module: object) -> bool:
+    """Whether `module` names quantype or one of its submodules."""
+    return isinstance(module, str) and (
+        module == "quantype" or module.startswith("quantype.")
     )
 
 

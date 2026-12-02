@@ -28,8 +28,8 @@ PyYAML:
     Follow [development setup](development/index.md) and use `uv run` for Python
     so Rust edits rebuild the extension.
 
-Optional extras are `ase`, `metatomic`, `torch-sim` and `s3`. Install only the
-integrations you use, for example `pip install "oxyz[ase]"`.
+Optional extras are `ase`, `metatomic`, `torch-sim`, `s3` and `quantype`.
+Install only the integrations you use, for example `pip install "oxyz[ase]"`.
 
 ## Create and read a trajectory
 
