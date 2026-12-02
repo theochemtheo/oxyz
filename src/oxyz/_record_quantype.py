@@ -30,7 +30,6 @@ def _check_version(version: str) -> None:
 _check_version(getattr(quantype, "__version__", "unknown"))
 
 from quantype import Unit  # noqa: E402
-from quantype.catalogue import builtin_catalogue  # noqa: E402
 from quantype.systems import NoSystem, UnitSystem, system_named  # noqa: E402
 from quantype.typing import quantity_type  # noqa: E402
 
@@ -246,10 +245,9 @@ class QuantityField(FieldType):
         system = self.system
         storage = self._storage()
         if system is NoSystem:
-            try:
-                kind.from_magnitude(np.zeros(()), unit)
-            except ValueError:
-                return _constructed(kind, storage, unit)
+            stored = _stored_in(kind, unit)
+            if stored is not unit:
+                return _constructed(kind, storage, unit, stored)
             from_magnitude = kind.from_magnitude
             return lambda raw, _owned: from_magnitude(raw, unit)
         system = cast("type[UnitSystem]", system)
@@ -480,9 +478,11 @@ def _resolved(
     try:
         if unit is None:
             unit = file_system().unit_for(field._kind())  # noqa: SLF001 — same module
-        return field.resolved(unit)
+        resolved = field.resolved(unit)
+        resolved.batched()  # chooses the batch cast now, not once a read has begun
     except (LookupError, TypeError, ValueError) as error:
         raise _Unresolved(str(error)) from error
+    return resolved
 
 
 def _rule(
@@ -557,16 +557,20 @@ def _system_label(system: type[UnitSystem] | None) -> str:
     return "none" if system is None else system_label(system)
 
 
-def _constructed(kind: Any, storage: object, unit: Unit[Any]) -> _Cast:  # noqa: ANN401 — a quantity class, subscripted at runtime
+def _constructed(
+    kind: Any,  # noqa: ANN401 — a quantity class, subscripted at runtime
+    storage: object,
+    unit: Unit[Any],
+    stored: Unit[Any] | None,
+) -> _Cast:
     """Return the typed-constructor cast, which stores numbers in another unit.
 
-    Unless owned, the array it stores is made read-only. quantype stores it
-    in the kind's canonical unit, whose magnitude is that array itself.
+    Unless owned, the array it stores is made read-only. `stored` is the
+    unit quantype stores it in, whose magnitude is that array itself.
     """
     typed = kind[storage]
     if storage is float:
         return lambda raw, _owned: typed(raw, unit)
-    stored = _canonical(kind)
     probe = typed(np.zeros(1), unit)
     if stored is None or probe.magnitude(stored) is not probe.magnitude(stored):
         raise _Unresolved(
@@ -592,15 +596,14 @@ def _stored_in(kind: Any, unit: Unit[Any]) -> Unit[Any] | None:  # noqa: ANN401 
     try:
         kind.from_magnitude(np.zeros(()), unit)
     except ValueError:
-        return _canonical(kind)
+        return _canonical(kind, unit)
     return unit
 
 
-@functools.cache
-def _canonical(kind: Any) -> Unit[Any] | None:  # noqa: ANN401 — a quantity class
-    """Return the canonical unit, where quantype stores an offset unit's numbers."""
-    spec = builtin_catalogue().quantities.get(kind.kind)
-    return None if spec is None else kind.unit_named(spec.canonical_unit)
+def _canonical(kind: Any, unit: Unit[Any]) -> Unit[Any] | None:  # noqa: ANN401 — a quantity class
+    """Return the canonical unit of `unit`'s kind, from the kind's own catalogue."""
+    name = getattr(unit.semantic, "canonical_unit", None)
+    return None if name is None else kind.unit_named(name)
 
 
 def _symbol(value: Quantity[Any, Any, Any]) -> str:

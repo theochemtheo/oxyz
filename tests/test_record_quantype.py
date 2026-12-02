@@ -1806,12 +1806,16 @@ def test_a_failing_conversion_still_renders_the_repr(
 
 @pytest.fixture(scope="module")
 def app_units() -> Any:
-    """quantype's catalogue generated as a separate application package."""
-    from quantype.catalogue import builtin_catalogue
+    """quantype's catalogue and a dimensionless `Score`, generated as a package."""
+    from quantype.catalogue import QuantitySpec, UnitSpec, builtin_catalogue
     from quantype.codegen import render
 
+    catalogue = builtin_catalogue().extend(
+        quantities={"Score": QuantitySpec((0, 0, 0, 0, 0, 0, 0, 0), "point")},
+        units={"point": UnitSpec("Score", symbol="pt")},
+    )
     with pytest.MonkeyPatch.context() as patch, tempfile.TemporaryDirectory() as root:
-        for name, source in render(builtin_catalogue(), package="appunits").items():
+        for name, source in render(catalogue, package="appunits").items():
             path = Path(root) / "appunits" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(source)
@@ -1854,3 +1858,40 @@ def test_a_unit_from_another_catalogue_is_a_schema_error_before_reading(
     with pytest.raises(SchemaError, match=r"Mixed\.energy: .*another catalogue") as e:
         oxyz.read(unparseable(tmp_path), record=mixed)
     assert (e.value.name, e.value.frame_index) == ("energy", None)
+
+
+def batch_of(cls: Any) -> Any:
+    return oxyz.RecordBatch[cls]
+
+
+def scored(app_units: Any) -> type[Any]:
+    return type(
+        "Scored",
+        (Record,),
+        {
+            "__annotations__": {"score": Meta[app_units.Score[float]]},
+            "score": Meta(unit="nm/Å"),
+        },
+    )
+
+
+def test_a_normalised_unit_of_an_application_kind_reads_as_a_batch(
+    tmp_path: Path, app_units: Any
+) -> None:
+    path = tmp_path / "score.xyz"
+    path.write_text("1\nProperties=species:S:1:pos:R:3 score=2.0\nH 0 0 0\n")
+    cls = scored(app_units)
+    batch = oxyz.read_batch(path, record=batch_of(cls))
+    assert batch[0] == oxyz.read(path, 0, record=cls)
+    point = app_units.Score.unit_named("point")
+    assert batch["score"].magnitude(point).tolist() == [20.0]
+
+
+def test_a_batch_cast_that_cannot_be_chosen_fails_before_reading(
+    tmp_path: Path, app_units: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_record_quantype, "_canonical", lambda *_: None)
+    cls = scored(app_units)
+    with pytest.raises(SchemaError, match=r"Scored\.score: ") as e:
+        oxyz.read_batch(unparseable(tmp_path), record=batch_of(cls))
+    assert (e.value.name, e.value.frame_index) == ("score", None)
