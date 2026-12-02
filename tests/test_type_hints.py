@@ -17,11 +17,19 @@ import oxyz
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+# The dependencies each converter's import guard requires.
 CONVERTERS = {
     "oxyz.ase": ("ase",),
-    "oxyz.metatomic": ("ase", "torch", "metatomic"),
-    "oxyz.torch_sim": ("ase", "torch", "torch_sim"),
+    "oxyz.metatomic": ("torch", "metatomic.torch"),
+    "oxyz.torch_sim": ("torch", "torch_sim"),
 }
+
+
+def _installed(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except ModuleNotFoundError:
+        return False
 
 
 def _public(name: str) -> bool:
@@ -81,9 +89,7 @@ def test_public_annotations_resolve(name: str, obj: object) -> None:
 
 @pytest.mark.parametrize("module_name", sorted(CONVERTERS))
 def test_converter_annotations_resolve(module_name: str) -> None:
-    missing = [
-        d for d in CONVERTERS[module_name] if importlib.util.find_spec(d) is None
-    ]
+    missing = [d for d in CONVERTERS[module_name] if not _installed(d)]
     if missing:
         pytest.skip(f"requires {', '.join(missing)}")
     module = importlib.import_module(module_name)
