@@ -31,18 +31,19 @@ show the native outputs; `record=` changes the output type as described below.
 <!-- skip: next "API signature notation uses undefined path and non-executable return annotations" -->
 
 ```python {.no-copy title="Reader signatures — not runnable Python"}
-read(path, index=":", *, record=None, threads=None, schema=None,
+read(path, index=":", *, record=None, units=None, threads=None, schema=None,
      conformance="required", mode=None, compression="infer", member=None,
      storage_options=None) -> Frame | list[Frame]
-iread(path, index=":", *, record=None, schema=None, conformance="required",
-      mode=None, compression="infer", member=None,
+iread(path, index=":", *, record=None, units=None, schema=None,
+      conformance="required", mode=None, compression="infer", member=None,
       storage_options=None) -> Iterator[Frame]
-read_batch(path, index=":", *, record=None, threads=None, schema=None,
-           conformance="required", mode=None, compression="infer", member=None,
-           storage_options=None) -> Batch
-iread_batch(path, *, record=None, frames_per_batch=None, atoms_per_batch=None,
-            memory_scales_with=None, max_scaler=None, shuffle=False, seed=None,
-            threads=None, schema=None, conformance="required", mode=None,
+read_batch(path, index=":", *, record=None, units=None, threads=None,
+           schema=None, conformance="required", mode=None, compression="infer",
+           member=None, storage_options=None) -> Batch
+iread_batch(path, *, record=None, units=None, frames_per_batch=None,
+            atoms_per_batch=None, memory_scales_with=None, max_scaler=None,
+            shuffle=False, seed=None, threads=None, schema=None,
+            conformance="required", mode=None,
             compression="infer", member=None, storage_options=None) -> Iterator[Batch]
 scan(path, *, with_volume=False, compression="infer", member=None,
      storage_options=None) -> FrameIndex

@@ -178,8 +178,16 @@ pip install "oxyz[quantype]"
 ```
 
 ```python title="Read one record class from files in different units"
+from pathlib import Path
+
+import numpy as np
+from numpy.typing import NDArray
+import oxyz
+from oxyz import Column, Meta, Record
 from quantype import Energy, Force, Length, u
 from quantype.systems import ASE
+
+type Array = NDArray[np.float64]
 
 
 class Labelled(Record, units="ase"):
@@ -309,8 +317,11 @@ otherwise follows the rest of the record: read-owned arrays are writable, and
 `from_frame` and `from_batch` give read-only arrays.
 
 In a batch, a quantity takes its batch form as other fields do:
-`Energy[float, ASE]` becomes `Energy[NDArray[np.float64], ASE]`, and an
-optional quantity is NaN where a frame lacked it, with `None` in that row.
+`Energy[float, ASE]` becomes `Energy[NDArray[np.float64], ASE]`. Where a frame
+lacked an optional quantity, its row is `None` and the batch holds the field's
+fill, NaN by default. The stored value does not record absence: with `fill=0.0`,
+an absent observation and a measured zero store the same number, so test
+`batch.present(R.field)` rather than the values.
 
 ```python title="Read quantities as a batch"
 labelled = oxyz.read_batch(in_hartree, record=RecordBatch[Labelled], units="atomic")
