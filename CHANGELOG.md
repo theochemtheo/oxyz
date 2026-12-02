@@ -311,7 +311,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   shows its path, non-default options, `frames_written`, and whether it is
   closed; the schema rules and `Violation` omit fields left at their defaults;
   `Kind` is `Kind.REAL`. `str(schema)` is still the multi-line report.
-  ([#44](https://github.com/theochemtheo/oxyz/pull/44))
+  ([#42](https://github.com/theochemtheo/oxyz/pull/42), [#44](https://github.com/theochemtheo/oxyz/pull/44))
 - A schema violation on a 2-D metadata rule now states the expected shape in
   full (`R[3, 3]`, formerly `R[3]`).
   ([#44](https://github.com/theochemtheo/oxyz/pull/44))
@@ -525,7 +525,7 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   populated wherever the parser can pin each down, so a malformed file can be
   located without parsing the message string; the messages themselves now name
   the expected input, not only the fault.
-  ([#28](https://github.com/theochemtheo/oxyz/pull/28))
+  ([#25](https://github.com/theochemtheo/oxyz/pull/25), [#28](https://github.com/theochemtheo/oxyz/pull/28))
 - Comment-line value parsing now conforms to the libAtoms/extxyz key-value
   grammar: brace-wrapped scalars and arrays (`{3}`, `{1 2 3}`), quoted arrays
   with embedded separators (`[ "a, b", "c]" ]`), lowercase `t`/`f` booleans,
