@@ -268,6 +268,7 @@ jobs:
           cache-suffix: build-wheel
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: uv build --wheel --out-dir dist
+      - run: uv build --wheel --out-dir dist --python 3.15t
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: tier-wheel
@@ -275,10 +276,11 @@ jobs:
 
   # Deliberately incomplete environments, so the optional-target import guards
   # run with their dependency absent. Tiers sit on the abi3 floor, except `base`
-  # on the newest Python to check the wheel loads above it.
+  # on the newest Python to check the wheel loads above it, and the one abi3t
+  # wheel on both 3.15 and 3.15t.
   tiers:
     # Keeps `sync` out of the generated check name.
-    name: tiers (${{ matrix.tier }}, ${{ matrix.python }})
+    name: tiers (${{ matrix.tier }}, ${{ matrix.python }}, ${{ matrix.wheel || 'abi3' }})
     needs: build-wheel
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -303,6 +305,14 @@ jobs:
           - tier: base
             python: "3.15"
             sync: ""
+          - tier: base
+            python: "3.15"
+            sync: ""
+            wheel: abi3t
+          - tier: base
+            python: "3.15t"
+            sync: ""
+            wheel: abi3t
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -324,7 +334,11 @@ jobs:
         env:
           SYNC_ARGS: ${{ matrix.sync }}
       # --no-deps: the wheel must not pull in extras this tier omits.
-      - run: uv pip install --no-deps dist/*.whl
+      - run: |
+          # shellcheck disable=SC2086 # the pattern expands to the wheel's name
+          uv pip install --no-deps dist/$WHEEL
+        env:
+          WHEEL: ${{ matrix.wheel == 'abi3t' && '*-cp315-abi3.abi3t-*.whl' || '*-cp312-abi3-*.whl' }}
       # --no-sync keeps the installed wheel; explicit paths exclude docs examples.
       - run: uv run --no-sync pytest tests --durations=20
         env:
