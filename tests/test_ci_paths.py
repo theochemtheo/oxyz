@@ -17,10 +17,23 @@ def _skipped_patterns() -> list[str]:
 
 
 def _glob(pattern: str) -> re.Pattern[str]:
-    """Translate a paths-filter glob: `**` crosses directories, `*` does not."""
-    parts = re.split(r"(\*\*|\*)", pattern)
-    tokens = {"**": ".*", "*": "[^/]*"}
-    return re.compile("".join(tokens.get(p, re.escape(p)) for p in parts))
+    """Translate a paths-filter (picomatch) glob of `*` and whole-segment `**`.
+
+    Other glob syntax raises, rather than match differently from the workflow.
+    """
+    if set(pattern) & set("?[]{}()!+@"):
+        msg = f"{pattern!r} uses glob syntax this test does not translate"
+        raise ValueError(msg)
+    segments = pattern.split("/")
+    regex = ""
+    for index, segment in enumerate(segments):
+        last = index == len(segments) - 1
+        if segment == "**":
+            regex += ".*" if last else "(?:.*/)?"
+        else:
+            regex += "[^/]*".join(map(re.escape, segment.split("*")))
+            regex += "" if last else "/"
+    return re.compile(regex)
 
 
 def _collected_files() -> list[str]:
@@ -50,3 +63,29 @@ def test_ci_tests_every_file_pytest_collects() -> None:
         if _glob(pattern).fullmatch(path)
     ]
     assert not skipped, f"test.yml skips the tests for files pytest reads: {skipped}"
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "matches"),
+    [
+        ("src/oxyz/**/*.py", "src/oxyz/ase.py", True),
+        ("src/oxyz/**/*.py", "src/oxyz/sub/ase.py", True),
+        ("src/oxyz/*.py", "src/oxyz/sub/ase.py", False),
+        ("**/Cargo.toml", "Cargo.toml", True),
+        ("**/Cargo.toml", "crates/oxyz-py/Cargo.toml", True),
+        (".agents/**", ".agents/skills/oxyz/SKILL.md", True),
+        ("LICENSE-*", "LICENSE-MIT", True),
+        ("LICENSE-*", "docs/LICENSE-MIT", False),
+        ("AGENTS.md", "docs/AGENTS.md", False),
+    ],
+)
+def test_glob_matches_as_the_path_filter_does(
+    pattern: str, path: str, *, matches: bool
+) -> None:
+    assert bool(_glob(pattern).fullmatch(path)) is matches
+
+
+@pytest.mark.parametrize("pattern", ["docs/{a,b}.md", "doc?.md", "docs/[ab].md"])
+def test_glob_rejects_syntax_it_does_not_translate(pattern: str) -> None:
+    with pytest.raises(ValueError, match="does not translate"):
+        _glob(pattern)
