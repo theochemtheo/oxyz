@@ -565,8 +565,9 @@ def _constructed(
 ) -> _Cast:
     """Return the typed-constructor cast, which stores numbers in another unit.
 
-    Unless owned, the array it stores is made read-only. `stored` is the
-    unit quantype stores it in, whose magnitude is that array itself.
+    Unless owned, the array it stores is detached from the input and made
+    read-only. `stored` is the unit quantype stores it in, whose magnitude
+    is that array itself.
     """
     typed = kind[storage]
     if storage is float:
@@ -580,8 +581,14 @@ def _constructed(
 
     def construct(raw: object, owned: bool) -> Quantity[Any, Any, Any]:  # noqa: FBT001 — the cast's positional signature
         value = typed(raw, unit)
-        if not owned:
-            value.magnitude(stored).flags.writeable = False
+        if owned:
+            return value
+        numbers = value.magnitude(stored)
+        # A unit normalised at scale 1 keeps the array it was given.
+        if np.may_share_memory(numbers, raw):
+            value = typed(np.array(raw), unit)
+            numbers = value.magnitude(stored)
+        numbers.flags.writeable = False
         return value
 
     return construct

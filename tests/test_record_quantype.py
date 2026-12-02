@@ -17,6 +17,7 @@ import pytest
 pytest.importorskip("quantype")
 
 from quantype import (
+    Dimensionless,
     Energy,
     Force,
     Length,
@@ -877,6 +878,29 @@ def test_an_offset_unit_column_is_read_only_unless_owned(tmp_path: Path) -> None
     np.testing.assert_array_equal(view.t.magnitude(), [25.0, 30.0])
     assert not view.t.magnitude(u.kelvin).flags.writeable
     assert oxyz.read(path, 0, record=T).t.magnitude(u.kelvin).flags.writeable
+
+
+class Ratio(Record):
+    ratio: Column[Dimensionless[Array]] = Column(unit="delta_celsius/delta_kelvin")
+
+
+def test_a_normalised_unit_column_is_copied_from_a_frame_and_a_batch(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "ratio.xyz"
+    path.write_text(
+        "2\nProperties=species:S:1:pos:R:3:ratio:R:1\nH 0 0 0 0.5\nH 0 0 1 2.0\n"
+    )
+    frame = oxyz.read(path, 0)
+    batch = oxyz.read_batch(path)
+    from_frame = Ratio.from_frame(frame)
+    from_batch = oxyz.RecordBatch[Ratio].from_batch(batch)
+    for source in (frame.columns["ratio"], batch.columns["ratio"]):
+        assert isinstance(source, np.ndarray)
+        source[0] = 9.0
+    np.testing.assert_array_equal(from_frame.ratio.magnitude(), [0.5, 2.0])
+    np.testing.assert_array_equal(from_batch["ratio"].magnitude(), [0.5, 2.0])
+    assert not from_frame.ratio.magnitude(u.one).flags.writeable
 
 
 class Partial(UnitSystem, name="partial"):
