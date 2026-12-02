@@ -1159,6 +1159,30 @@ def test_from_frame_values_are_read_only_views_or_copies(atomic_twin: Path) -> N
     assert not converted.forces.value.flags.writeable
 
 
+@pytest.mark.parametrize("units", [ASE, "atomic"])
+def test_from_frame_checks_the_dtype_in_any_file_unit(units: Any) -> None:
+    frame = oxyz.read(MAD, 0)
+    columns = dict(frame.columns)
+    columns["pos"] = np.asarray(columns["pos"]).astype(np.float32)
+    narrow = oxyz.Frame(frame.n_atoms, columns, frame.metadata)
+    with pytest.raises(
+        SchemaError, match=r"^MadSample: column 'pos': expected dtype float64"
+    ) as e:
+        MadSample.from_frame(narrow, units=units)
+    assert (e.value.name, e.value.frame_index) == ("pos", None)
+
+
+@pytest.mark.parametrize("units", [ASE, "atomic"])
+def test_from_batch_checks_the_dtype_in_any_file_unit(units: Any) -> None:
+    batch = oxyz.read_batch(MAD, slice(0, 2), schema=Sample.spec())
+    columns = dict(batch.columns)
+    columns["pos"] = np.asarray(columns["pos"]).astype(np.float32)
+    narrow = dataclasses.replace(batch, columns=columns)
+    with pytest.raises(SchemaError, match=r"column 'pos': expected dtype float64") as e:
+        oxyz.RecordBatch[MadSample].from_batch(narrow, units=units)
+    assert (e.value.name, e.value.frame_index) == ("pos", None)
+
+
 def test_from_frame_without_units_raises_for_a_quantity_field() -> None:
     with pytest.raises(SchemaError, match=r"Sample\.positions: no unit") as e:
         Sample.from_frame(oxyz.read(MAD, 0))

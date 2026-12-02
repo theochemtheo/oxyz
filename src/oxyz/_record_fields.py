@@ -325,6 +325,7 @@ def field_value(
     if not checked:
         return field.cast(raw, owned=owned)
     _check_signature(field, key, raw, strict=strict)
+    _check_dtype(field, key, raw)
     value = field.cast(raw, owned=owned)
     try:
         field.check(value, rows=rows if field.axis == "column" else None)
@@ -378,6 +379,7 @@ def batch_value(
             f"{field.strict_note(found)}",
             name=key,
         )
+    _check_dtype(field, key, raw)
     try:
         shape = batched._stored_shape(rows)  # noqa: SLF001 — same module
         if isinstance(raw, np.ndarray) and raw.shape != shape:
@@ -387,6 +389,22 @@ def batch_value(
     except (TypeError, ValueError) as error:
         raise SchemaError(f"{where}: {error}", name=key) from None
     return value, True
+
+
+def _check_dtype(field: FieldType, key: str, raw: object) -> None:
+    """Raise unless a stored array has the field's dtype, or promotes to it.
+
+    Checked before the cast, which may convert to the field's dtype.
+    """
+    if not isinstance(raw, np.ndarray) or field.kind not in _DTYPES:
+        return
+    expected = _DTYPES[field.kind]
+    promotes = field._promotes(_NUMPY_KINDS.get(raw.dtype.kind))  # noqa: SLF001 — same module
+    if raw.dtype != expected and not promotes:
+        raise SchemaError(
+            f"{field.axis} {key!r}: expected dtype {expected}, got {raw.dtype}",
+            name=key,
+        )
 
 
 def _stored_kind(raw: object) -> Kind | None:
