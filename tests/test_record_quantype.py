@@ -296,6 +296,18 @@ DEFINITION_ERRORS = [
         "e",
         r"a unit inside Meta\[",
     ),
+    (
+        "unit-in-storage",
+        "e: Meta[Energy[Annotated[float, u.hartree], ASE]] = Meta()",
+        "e",
+        r"a unit inside Meta\[",
+    ),
+    (
+        "unit-in-array-storage",
+        "f: Column[Force[Annotated[Array, u.hartree_per_bohr]]] = Column(width=3)",
+        "f",
+        r"a unit inside Column\[",
+    ),
     ("fill", 'e: Meta[Energy[float]] = Meta(fill="x")', "e", "fill 'x'"),
 ]
 

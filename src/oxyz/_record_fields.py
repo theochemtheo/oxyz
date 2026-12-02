@@ -519,12 +519,10 @@ def field_type(annotation: object, spec: FieldSpec[Any]) -> FieldType:
 
 
 def _holds_unit(value: object) -> bool:
-    """Whether a value type carries a unit in `Annotated`, at any depth of `| None`."""
+    """Whether a value type carries a unit in `Annotated` anywhere within it."""
     bare, metadata = unwrap(value)
-    if any(is_unit(item) for item in metadata):
-        return True
-    return get_origin(bare) in {Union, types.UnionType} and any(
-        _holds_unit(member) for member in get_args(bare)
+    return any(is_unit(item) for item in metadata) or any(
+        _holds_unit(arg) for arg in get_args(bare)
     )
 
 

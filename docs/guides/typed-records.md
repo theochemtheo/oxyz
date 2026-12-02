@@ -233,16 +233,17 @@ A field-level unit is a quantype `Unit` or a name or symbol quantype resolves
 for the field's kind (`"hartree"`, `"Ha/a0"`). A field declares it once, with
 `unit=` or in `Annotated`; giving both raises `TypeError` at class definition,
 even when they agree. The `Annotated` holding it wraps the specifier,
-`Annotated[Meta[Energy[float]], u.hartree]`; a unit inside the specifier,
-`Meta[Annotated[Energy[float], u.hartree]]`, raises `TypeError` rather than being
+`Annotated[Meta[Energy[float]], u.hartree]`; a unit anywhere inside the
+specifier's brackets, `Meta[Annotated[Energy[float], u.hartree]]` or
+`Meta[Energy[Annotated[float, u.hartree]]]`, raises `TypeError` rather than being
 ignored. A schema rule's `unit:` may repeat the field's unit; a different one
-raises `SchemaError`. A system is a quantype
-`UnitSystem` class or a built-in system's name: `"atomistic"`, `"ase"`,
-`"metal"`, `"real"`, `"si"`, `"cgs"` or `"atomic"`. Names are lowercase and
-case-sensitive; a schema can name only a built-in system. `units=` is accepted
-wherever `record=` is, and on `R.from_frame` and `RecordBatch[R].from_batch`,
-which take no schema: a unit given only in a schema rule cannot reach them.
-`units=` without `record=` raises `ValueError`.
+raises `SchemaError`. A system is a quantype `UnitSystem` class or a built-in
+system's name: `"atomistic"`, `"ase"`, `"metal"`, `"real"`, `"si"`, `"cgs"` or
+`"atomic"`. Names are lowercase and case-sensitive; a schema can name only a
+built-in system. `units=` is accepted wherever `record=` is, and on
+`R.from_frame` and `RecordBatch[R].from_batch`, which take no schema: a unit
+given only in a schema rule cannot reach them. `units=` without `record=` raises
+`ValueError`.
 
 A unit name quantype cannot resolve, a unit of the wrong kind (another quantype
 catalogue's `Energy` included), a field with no
