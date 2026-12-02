@@ -111,7 +111,7 @@ jobs:
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           target: ${{ matrix.platform.target }}
-          # One abi3 wheel, plus a version-specific one per free-threaded Python.
+          # abi3 from 3.12, a version-specific 3.14t wheel, and abi3t (PEP 803) from 3.15.
           args: --release --out dist -i python3.12 python3.14t python3.15t
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: auto
@@ -273,7 +273,7 @@ jobs:
         subject:
           - { kind: abi3, glob: "*-abi3-*.whl" }
           - { kind: cp314t, glob: "*-cp314t-*.whl" }
-          - { kind: cp315t, glob: "*-cp315t-*.whl" }
+          - { kind: abi3t, glob: "*-abi3.abi3t-*.whl" }
         include:
           - artifact: wheels-sdist
             subject: { kind: sdist, glob: "*.tar.gz" }

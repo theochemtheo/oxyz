@@ -34,9 +34,11 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   an `encoding`, and any other stream `bytes`; `compression="gzip"` works on a binary
   stream. oxyz flushes the stream but never closes it. Archives need a path,
   and `append=True` is rejected.
-- Wheels for free-threaded CPython 3.15 (`3.15t`) on every platform. CI tests
-  3.15 and `3.15t` without the `torch-sim` extra, and `3.15t` without `s3`,
-  as their dependencies publish no wheels for those interpreters yet.
+- Free-threaded CPython 3.15 (`3.15t`) support. From 3.15, each platform has
+  one wheel built on the stable ABI for free-threaded builds (`abi3t`,
+  [PEP 803](https://peps.python.org/pep-0803/)), which serves 3.15, `3.15t`
+  and later versions alike. CI tests 3.15 and `3.15t` without the `torch-sim`
+  extra, whose dependencies publish no 3.15 wheels yet.
 - When union members disagree on a shared key, the error shows a quantity
   field's kind, system and declared unit beside its extxyz type.
 

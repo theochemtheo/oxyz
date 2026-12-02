@@ -198,14 +198,14 @@ jobs:
           - os: ubuntu-latest
             python: "3.15"
             tier: py315
-            sync: "--no-default-groups --group test --group s3-test --extra ase --extra metatomic --extra s3 --extra quantype"
-            pytest: "--ignore=src/oxyz/torch_sim.py --ignore=docs/guides/converters.md"
-          # Nor have obstore (the s3 extra) and cryptography (moto) cp315t wheels.
+            sync: &py315-sync "--no-default-groups --group test --group s3-test --extra ase --extra metatomic --extra s3 --extra quantype"
+            pytest: &py315-pytest "--ignore=src/oxyz/torch_sim.py --ignore=docs/guides/converters.md"
+          # One abi3t extension serves 3.15 and 3.15t; test it on both.
           - os: ubuntu-latest
             python: "3.15t"
-            tier: py315t
-            sync: "--no-default-groups --group test --extra ase --extra metatomic --extra quantype"
-            pytest: "--ignore=src/oxyz/torch_sim.py --ignore=docs/guides/converters.md"
+            tier: py315
+            sync: *py315-sync
+            pytest: *py315-pytest
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
