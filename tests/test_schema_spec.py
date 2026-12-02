@@ -388,6 +388,14 @@ def test_units_quantity_and_unit_round_trip() -> None:
     assert SchemaSpec().to_dict() == {}
 
 
+@pytest.mark.parametrize("unit", ["𝑚", "\\𝑚", "\\ud835\\udc5a", "Å/𝑚"])
+def test_a_unit_outside_the_bmp_round_trips_through_yaml(unit: str) -> None:
+    spec = SchemaSpec(
+        metadata=(MetadataRule("size", Kind.REAL, quantity="Length", unit=unit),)
+    )
+    assert SchemaSpec.from_yaml(spec.to_yaml()) == spec
+
+
 def test_units_follow_mode_in_the_yaml() -> None:
     spec = SchemaSpec(units="si", mode="project")
     assert spec.to_yaml().splitlines()[:2] == ["mode: project", "units: si"]

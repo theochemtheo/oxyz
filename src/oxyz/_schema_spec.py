@@ -3,6 +3,7 @@ from __future__ import annotations
 __lazy_modules__ = ["collections.abc", "json", "oxyz._remote", "tomllib", "yaml"]
 
 import json
+import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -631,6 +632,27 @@ def _needs_quotes(name: str) -> bool:
     return not name.replace("_", "").isalnum()
 
 
+# An escape whose backslash is not itself escaped: an even run precedes it.
+_SURROGATE_PAIR = re.compile(
+    r"(?<!\\)((?:\\\\)*)\\u(d[89ab][0-9a-f]{2})\\u(d[c-f][0-9a-f]{2})"
+)
+
+
+def _quoted(value: str) -> str:
+    r"""Return `value` as a YAML double-quoted scalar.
+
+    JSON's escapes are YAML's, except a surrogate pair, which YAML reads as
+    two characters; it becomes YAML's `\U` escape of the one character.
+    """
+
+    def joined(found: re.Match[str]) -> str:
+        high, low = int(found[2], 16), int(found[3], 16)
+        point = 0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00)
+        return f"{found[1]}\\U{point:08x}"
+
+    return _SURROGATE_PAIR.sub(joined, json.dumps(value))
+
+
 def _flow(attrs: Mapping[str, Any]) -> str:
     parts = []
     for key, value in attrs.items():
@@ -639,8 +661,7 @@ def _flow(attrs: Mapping[str, Any]) -> str:
         elif isinstance(value, list):
             rendered = "[" + ", ".join(str(v) for v in value) + "]"
         elif isinstance(value, str) and key != "kind":
-            # json.dumps gives a double-quoted scalar, so YAML re-reads a string.
-            rendered = json.dumps(value)
+            rendered = _quoted(value)
         else:
             rendered = str(value)
         parts.append(f"{key}: {rendered}")
