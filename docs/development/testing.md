@@ -98,6 +98,16 @@ The authoritative hook commands and stages are in
 platforms/interpreters/tier invocations are in
 [`test.yml`](https://github.com/theochemtheo/oxyz/blob/main/.github/workflows/test.yml).
 
+CI runs the same hooks in its `lint` job and the suites in separate jobs. A
+pull request that changes only files nothing but lint reads (the agent notes,
+the changelog, release notes, licences, benchmarks and lint configuration)
+skips the suites; `tests/test_ci_paths.py` fails if that list covers a file
+pytest collects. A push to `main` repeats only lint, since the ruleset merges
+only up-to-date pull requests that passed, unless it changes a lockfile, a
+manifest, the toolchain or a workflow. A weekly run tests `main` in full.
+Caches are saved from `main` alone, so pull requests share them rather than
+evicting them.
+
 Update the changelog for user-visible changes, keep dependency tiers isolated
 and rebase onto `origin/main` before opening a PR. None of these checks publishes
 a package or a website; follow the

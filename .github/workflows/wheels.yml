@@ -7,6 +7,10 @@ on:
     tags:
       - "v*"
   pull_request:
+  # Pushes to main build only when the build environment changes, so a weekly
+  # build keeps the compiler cache warm for pull requests.
+  schedule:
+    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 permissions: {}
@@ -15,29 +19,61 @@ jobs:
   # Lets non-build PRs skip the matrix yet still pass `wheels-gate`.
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
+      pull-requests: read
     outputs:
-      build: ${{ steps.filter.outputs.build }}
+      build: ${{ steps.decide.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      # A pull request that passed already built the tree a push to main lands.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        continue-on-error: true
         with:
+          base: ${{ github.ref }}
           filters: |
             build:
               - ".github/workflows/wheels.yml"
-              - "Cargo.toml"
+              - "**/Cargo.toml"
               - "Cargo.lock"
               - "crates/**"
               - "pyproject.toml"
+              - "rust-toolchain.toml"
+            environment:
+              - ".github/workflows/wheels.yml"
+              - "**/Cargo.toml"
+              - "Cargo.lock"
+              - "pyproject.toml"
+              - "rust-toolchain.toml"
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BUILD: ${{ steps.filter.outputs.build }}
+          ENVIRONMENT: ${{ steps.filter.outputs.environment }}
+          FILTER_OUTCOME: ${{ steps.filter.outcome }}
+        run: |
+          build=true
+          # A failed comparison builds everything.
+          if [ "$FILTER_OUTCOME" = success ]; then
+            case "$EVENT:$REF" in
+              pull_request:*) build="$BUILD" ;;
+              push:refs/heads/main) build="$ENVIRONMENT" ;;
+            esac
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
 
   linux:
     needs: changes
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.build == 'true' }}
+    if: needs.changes.outputs.build == 'true'
     runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 45
     permissions:
       contents: read
     strategy:
@@ -68,8 +104,9 @@ jobs:
 
   macos:
     needs: changes
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.build == 'true' }}
+    if: needs.changes.outputs.build == 'true'
     runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 45
     permissions:
       contents: read
     strategy:
@@ -106,8 +143,9 @@ jobs:
 
   windows:
     needs: changes
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.build == 'true' }}
+    if: needs.changes.outputs.build == 'true'
     runs-on: windows-latest
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -138,8 +176,9 @@ jobs:
 
   sdist:
     needs: changes
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.build == 'true' }}
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -162,6 +201,7 @@ jobs:
     needs: [changes, linux, macos, windows, sdist]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require the wheel builds to pass or be skipped
         run: |
@@ -182,6 +222,7 @@ jobs:
   attest:
     name: Attest ${{ matrix.artifact }} (${{ matrix.subject.kind }})
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     needs: [linux, macos, windows, sdist]
     permissions:
@@ -222,6 +263,7 @@ jobs:
   prepare:
     name: Verify PyPI attestations
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: attest
     permissions:
       contents: read
@@ -255,6 +297,7 @@ jobs:
   publish:
     name: Publish to PyPI
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     needs: prepare
     environment: pypi
@@ -271,6 +314,7 @@ jobs:
   release:
     name: GitHub Release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     needs: publish
     permissions:
