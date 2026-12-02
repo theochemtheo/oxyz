@@ -6,6 +6,7 @@ import inspect
 import math
 import pickle
 import re
+import typing
 import warnings
 from pathlib import Path
 from typing import Annotated, Any
@@ -134,6 +135,11 @@ def test_a_specifier_subclass_need_not_pass_a_unit():
             super().__init__(key=key, fill=None)
 
     assert Charge("charge").unit is None
+
+
+@pytest.mark.parametrize("spec", [oxyz.FieldSpec, Column, Meta, Cell, Matrix3])
+def test_specifier_annotations_resolve_at_runtime(spec: type[Any]):
+    assert "unit" in typing.get_type_hints(spec.__init__)
 
 
 def test_inherited_key_is_the_base_object():

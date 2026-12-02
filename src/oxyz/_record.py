@@ -43,6 +43,8 @@ type Frame = _frames.Frame
 type UnionPlan = _record_union.UnionPlan
 
 type Fill = float | int | bool | str
+# Evaluated lazily, so resolving a specifier's hints needs no quantype.
+type _Unit = Unit[Any]
 
 _RESERVED = frozenset(
     {
@@ -101,7 +103,7 @@ class FieldSpec[T]:
     width: int
     shape: tuple[int, ...]
     fill: Fill | None
-    unit: str | Unit[Any] | None
+    unit: str | _Unit | None
     name: str | None
     owner: type | None
 
@@ -112,7 +114,7 @@ class FieldSpec[T]:
         width: int = 1,
         shape: tuple[int, ...] = (),
         fill: Fill | None,
-        unit: str | Unit[Any] | None = None,
+        unit: str | _Unit | None = None,
     ) -> None:
         self.key = key
         self.width = width
@@ -172,7 +174,7 @@ class Column[T](FieldSpec[T]):
         *,
         width: int = 1,
         fill: Fill | None = None,
-        unit: str | Unit[Any] | None = None,
+        unit: str | _Unit | None = None,
     ) -> None:
         super().__init__(key=key, width=width, fill=fill, unit=unit)
 
@@ -210,7 +212,7 @@ class Meta[T](FieldSpec[T]):
         *,
         shape: tuple[int, ...] = (),
         fill: Fill | None = None,
-        unit: str | Unit[Any] | None = None,
+        unit: str | _Unit | None = None,
     ) -> None:
         super().__init__(key=key, shape=shape, fill=fill, unit=unit)
 
@@ -240,7 +242,7 @@ class Cell[T](FieldSpec[T]):
     layout = "cell"
 
     def __init__(
-        self, *, fill: float | None = None, unit: str | Unit[Any] | None = None
+        self, *, fill: float | None = None, unit: str | _Unit | None = None
     ) -> None:
         super().__init__(key="Lattice", shape=(9,), fill=fill, unit=unit)
 
@@ -278,7 +280,7 @@ class Matrix3[T](FieldSpec[T]):
         key: str | None = None,
         *,
         fill: float | None = None,
-        unit: str | Unit[Any] | None = None,
+        unit: str | _Unit | None = None,
     ) -> None:
         super().__init__(key=key, shape=(9,), fill=fill, unit=unit)
 
