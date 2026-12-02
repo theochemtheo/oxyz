@@ -76,6 +76,9 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      # Pull requests read main's compiler cache without adding entries of their own.
+      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
     strategy:
       fail-fast: false
       matrix:
@@ -109,6 +112,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
     strategy:
       fail-fast: false
       matrix:
@@ -148,6 +153,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
