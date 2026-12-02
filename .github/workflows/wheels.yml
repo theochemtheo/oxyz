@@ -58,12 +58,14 @@ jobs:
           BUILD: ${{ steps.filter.outputs.build }}
           ENVIRONMENT: ${{ steps.filter.outputs.environment }}
           FILTER_OUTCOME: ${{ steps.filter.outcome }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           build=true
-          # A failed comparison builds everything.
+          # A failed comparison builds everything, as does a pull request too
+          # large for GitHub to list all its files (3,000) to the filter.
           if [ "$FILTER_OUTCOME" = success ]; then
             case "$EVENT:$REF" in
-              pull_request:*) build="$BUILD" ;;
+              pull_request:*) [ "${CHANGED_FILES:-0}" -gt 3000 ] || build="$BUILD" ;;
               push:refs/heads/main) build="$ENVIRONMENT" ;;
             esac
           fi

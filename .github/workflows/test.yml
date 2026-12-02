@@ -81,9 +81,13 @@ jobs:
           CODE: ${{ steps.filter.outputs.code }}
           ENVIRONMENT: ${{ steps.environment.outputs.environment }}
           ENVIRONMENT_OUTCOME: ${{ steps.environment.outcome }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           case "$EVENT" in
-            pull_request) code="$CODE" ;;
+            # GitHub lists at most 3,000 of a pull request's files to the filter.
+            pull_request)
+              if [ "${CHANGED_FILES:-0}" -gt 3000 ]; then code=true; else code="$CODE"; fi
+              ;;
             # A failed comparison runs everything.
             push)
               if [ "$ENVIRONMENT_OUTCOME" = success ]; then code="$ENVIRONMENT"; else code=true; fi
