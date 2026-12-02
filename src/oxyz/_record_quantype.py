@@ -30,7 +30,7 @@ def _check_version(version: str) -> None:
 _check_version(getattr(quantype, "__version__", "unknown"))
 
 from quantype import Unit  # noqa: E402
-from quantype.systems import NoSystem, UnitSystem, system_named  # noqa: E402
+from quantype.systems import SI, NoSystem, UnitSystem, system_named  # noqa: E402
 from quantype.typing import quantity_type  # noqa: E402
 
 from oxyz import _summary  # noqa: E402
@@ -289,6 +289,12 @@ def quantity_field(
         )
     if not found.kind.kind.isidentifier():
         raise TypeError(f"{value_type!r} is not a named kind")
+    built = type(found.kind.from_value(0.0, SI))
+    if built is not found.kind:
+        raise TypeError(
+            f"{value_type!r}: quantype builds {built.__name__} in its place; "
+            f"annotate the field with {built.__name__}"
+        )
     form = _describe(_bare(found.storage))
     if form is None or form[0] != Kind.REAL or form not in _allowed_forms(spec):
         raise _unsupported(value_type, spec)

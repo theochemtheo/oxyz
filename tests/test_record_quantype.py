@@ -232,6 +232,10 @@ def test_every_specifier_takes_a_unit() -> None:
 
 type InnerHartree = Annotated[Energy[float, ASE], u.hartree]
 
+
+class TaggedEnergy(Energy): ...
+
+
 DEFINITION_ERRORS = [
     (
         "unit-twice",
@@ -307,6 +311,12 @@ DEFINITION_ERRORS = [
         "f: Column[Force[Annotated[Array, u.hartree_per_bohr]]] = Column(width=3)",
         "f",
         r"a unit inside Column\[",
+    ),
+    (
+        "quantity-subclass",
+        "e: Meta[TaggedEnergy[float]] = Meta()",
+        "e",
+        "quantype builds Energy in its place; annotate the field with Energy",
     ),
     ("fill", 'e: Meta[Energy[float]] = Meta(fill="x")', "e", "fill 'x'"),
 ]

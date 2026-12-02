@@ -236,9 +236,11 @@ even when they agree. The `Annotated` holding it wraps the specifier,
 `Annotated[Meta[Energy[float]], u.hartree]`; a unit anywhere inside the
 specifier's brackets, `Meta[Annotated[Energy[float], u.hartree]]` or
 `Meta[Energy[Annotated[float, u.hartree]]]`, raises `TypeError` rather than being
-ignored. A schema rule's `unit:` may repeat the field's unit; a different one
-raises `SchemaError`. A system is a quantype `UnitSystem` class or a built-in
-system's name: `"atomistic"`, `"ase"`, `"metal"`, `"real"`, `"si"`, `"cgs"` or
+ignored. So does a subclass of a quantity class, such as
+`class TaggedEnergy(Energy)`, since quantype builds `Energy` in its place. A
+schema rule's `unit:` may repeat the field's unit; a different one raises
+`SchemaError`. A system is a quantype `UnitSystem` class or a built-in system's
+name: `"atomistic"`, `"ase"`, `"metal"`, `"real"`, `"si"`, `"cgs"` or
 `"atomic"`. Names are lowercase and case-sensitive; a schema can name only a
 built-in system. `units=` is accepted wherever `record=` is, and on
 `R.from_frame` and `RecordBatch[R].from_batch`, which take no schema: a unit
