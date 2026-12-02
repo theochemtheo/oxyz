@@ -103,4 +103,5 @@ supersession convention. Private notes are not required onboarding material.
 - Pull request and issue bodies keep each paragraph and list item on one line.
   GitHub renders their line breaks as typed, so a body wrapped at 80 columns
   looks ragged on the site. Follow the
-  [template](.github/pull_request_template.md) even when passing `--body`.
+  [pull request](.github/pull_request_template.md) and
+  [issue](.github/ISSUE_TEMPLATE) templates even when passing `--body`.

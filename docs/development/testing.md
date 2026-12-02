@@ -103,14 +103,14 @@ platforms/interpreters/tier invocations are in
 
 CI runs the same hooks in its `lint` job and the suites in separate jobs. A pull
 request whose head, since it left `main`, changes only files nothing but lint
-reads (the agent notes, the changelog, release notes, the pull request template,
-licences, benchmarks and lint configuration) skips the suites; a stacked pull
-request counts its parents' changes too. `tests/test_ci_paths.py` fails if the
-filter skips a file pytest collects. A push to `main` repeats only lint, since
-the ruleset merges only up-to-date pull requests that passed, unless it changes
-a lockfile, a manifest, Cargo or toolchain configuration, or a workflow. A
-weekly run tests `main` in full. Caches are saved from `main` alone, so pull
-requests share them rather than evicting them.
+reads (the agent notes, the changelog, release notes, the issue and pull request
+templates, licences, benchmarks and lint configuration) skips the suites; a
+stacked pull request counts its parents' changes too. `tests/test_ci_paths.py`
+fails if the filter skips a file pytest collects. A push to `main` repeats only
+lint, since the ruleset merges only up-to-date pull requests that passed, unless
+it changes a lockfile, a manifest, Cargo or toolchain configuration, or a
+workflow. A weekly run tests `main` in full. Caches are saved from `main` alone,
+so pull requests share them rather than evicting them.
 
 Update the changelog for user-visible changes, keep dependency tiers isolated
 and rebase onto `origin/main` before opening a PR. None of these checks publishes

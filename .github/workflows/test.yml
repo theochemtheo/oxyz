@@ -63,6 +63,7 @@ jobs:
               - '**'
               - '!.agents/**'
               - '!.claude/**'
+              - '!.github/ISSUE_TEMPLATE/**'
               - '!.github/pull_request_template.md'
               - '!.rumdl.toml'
               - '!AGENTS.md'
