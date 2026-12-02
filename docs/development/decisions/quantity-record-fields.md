@@ -36,13 +36,12 @@ offset unit (`°C`) or a dimensionless composed unit, which it stores in another
 unit. Which cast a field uses is chosen at binding.
 
 Equality compares a system field's numbers in the system's unit. Without a
-system, two quantities in one unit compare the numbers quantype stores, with no
-conversion: two distinct lengths in nanometres can round to one value in
-ångströms. Those numbers are in the kind's canonical unit for an offset or a
-normalised unit, so a scalar built in `°C`, which keeps the magnitude it was
-given, equals the batch row stored in kelvin that reads it back rounded. In
-different units each side is read in the other's, as a conversion one way can
-round where the other does not.
+system it is quantype's `==`, which compares the numbers each quantity stores
+whatever unit it is shown in, and in two units is true when either converts
+exactly onto the other. A display unit therefore never decides equality: two
+distinct lengths in nanometres stay unequal shown in ångströms, where they
+round to one value, and a scalar built in `°C`, which keeps the magnitude it was
+given, equals the batch row stored in kelvin that reads it back rounded.
 A quantity built in Python with a display unit prints in that unit, with its
 magnitude, as quantype's own `repr` does.
 

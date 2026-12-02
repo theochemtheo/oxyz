@@ -132,27 +132,24 @@ class QuantityField(FieldType):
     def equal(self, a: object, b: object) -> bool:
         """Report whether two quantities share kind and system and hold equal values.
 
-        A system field compares the values in its system. Otherwise two
-        quantities in one unit compare the numbers quantype stores, and in
-        different units each side is read in the other's. NaN equals NaN.
+        A system field compares the values in its system. Otherwise they
+        compare as quantype's `==` does, by the numbers each stores, whatever
+        unit it is shown in: in two units, equal when either converts exactly
+        onto the other. NaN equals NaN.
         """
         if not (self._holds(a) and self._holds(b)):
             return a is b
         if type(a) is not type(b) or a.system is not b.system:
             return False
-        equal = _summary.values_equal
         if a.system is not NoSystem:
-            return equal(a.value, b.value)
-        unit = a.unit
-        if unit is not None and unit == b.unit:
-            # A scalar remembers the magnitude it was given, in °C say, which a
-            # batch row stored in kelvin reads back rounded.
-            stored = _stored_in(type(a), unit) or unit
-            return equal(a.magnitude(stored), b.magnitude(stored))
-        # Conversions round, so reading only `b` in `a`'s unit is not symmetric.
-        return equal(a.magnitude(), b.magnitude(a.unit)) and (
-            a.unit == b.unit or equal(b.magnitude(), a.magnitude(b.unit))
-        )
+            return _summary.values_equal(a.value, b.value)
+        if a.shape != b.shape:
+            return False
+        same = np.asarray(a == b)
+        if same.all():
+            return True
+        missing = np.isnan(a.magnitude()) & np.isnan(b.magnitude())
+        return bool((same | missing).all())
 
     def summarise(self, value: object) -> str:
         """Describe a quantity: `Force(float64[3, 3] eV/Å, ASE)`, `Energy(-1.5 Ha)`."""

@@ -1114,6 +1114,10 @@ def test_same_unit_measurements_compare_unconverted() -> None:
     a = Distance(n_atoms=1, d=Length[float](near, u.nm))
     b = Distance(n_atoms=1, d=Length[float](far, u.nm))
     assert _both_ways(a, b) == (False, False)
+    shown = [dataclasses.replace(r, d=r.d.to(u.angstrom)) for r in (a, b)]
+    assert shown[0].d.unit is u.angstrom
+    assert _both_ways(*shown) == (False, False)
+    assert _both_ways(a, shown[0]) == (True, True)
 
 
 def test_no_system_equality_is_symmetric_when_a_conversion_rounds() -> None:
