@@ -832,6 +832,16 @@ def test_offset_units_take_the_constructor_path(tmp_path: Path) -> None:
     assert oxyz.read(path, 0, record=T) == r
 
 
+def test_a_batch_row_equals_the_frame_read_in_an_offset_unit(tmp_path: Path) -> None:
+    class T(Record):
+        t: Meta[Temperature[float]] = Meta("T", unit="degC")
+
+    path = tmp_path / "t.xyz"
+    path.write_text("1\nProperties=species:S:1:pos:R:3 T=20.1\nH 0 0 0\n")
+    row = oxyz.read_batch(path, record=oxyz.RecordBatch[T])[0]
+    assert _both_ways(row, oxyz.read(path, 0, record=T)) == (True, True)
+
+
 def test_an_offset_unit_column_is_read_only_unless_owned(tmp_path: Path) -> None:
     class T(Record):
         t: Column[Temperature[Array]] = Column(unit="degC")

@@ -33,9 +33,13 @@ offset unit (`°C`) or a dimensionless composed unit, which it stores in another
 unit. Which cast a field uses is chosen at binding.
 
 Equality compares a system field's numbers in the system's unit. A field with
-no system reads each side in the other's unit, as a conversion one way can round
-where the other does not. A quantity built in Python with a display unit prints
-in that unit, with its magnitude, as quantype's own `repr` does.
+no system compares the numbers in the kind's canonical unit, where quantype
+stores an offset unit's values, and otherwise reads each side in the other's
+unit, as a conversion one way can round where the other does not. A scalar
+built in `°C` keeps the magnitude it was given, which a batch row stored in
+kelvin reads back rounded, so only the stored numbers make the two agree.
+A quantity built in Python with a display unit prints in that unit, with its
+magnitude, as quantype's own `repr` does.
 
 `R.from_frame` and `RecordBatch[R].from_batch` take `units=` but no schema, so a
 unit given only in a schema rule cannot reach them. In a union, a field takes

@@ -133,8 +133,9 @@ class QuantityField(FieldType):
     def equal(self, a: object, b: object) -> bool:
         """Report whether two quantities share kind and system and hold equal values.
 
-        A system field compares the values in its system; otherwise each side
-        is read in the other's unit, and both must agree. NaN equals NaN.
+        A system field compares the values in its system. Otherwise they are
+        equal read in the kind's canonical unit, or with each side read in
+        the other's unit. NaN equals NaN.
         """
         if not (self._holds(a) and self._holds(b)):
             return a is b
@@ -143,6 +144,13 @@ class QuantityField(FieldType):
         equal = _summary.values_equal
         if a.system is not NoSystem:
             return equal(a.value, b.value)
+        # A scalar remembers the magnitude it was built from, in °C say, which a
+        # batch row stored in kelvin reads back rounded.
+        canonical = _canonical(type(a))
+        if canonical is not None and equal(
+            a.magnitude(canonical), b.magnitude(canonical)
+        ):
+            return True
         # Conversions round, so reading only `b` in `a`'s unit is not symmetric.
         return equal(a.magnitude(), b.magnitude(a.unit)) and (
             a.unit == b.unit or equal(b.magnitude(), a.magnitude(b.unit))
@@ -559,8 +567,7 @@ def _constructed(kind: Any, storage: object, unit: Unit[Any]) -> _Cast:  # noqa:
     typed = kind[storage]
     if storage is float:
         return lambda raw, _owned: typed(raw, unit)
-    spec = builtin_catalogue().quantities.get(kind.kind)
-    stored = None if spec is None else kind.unit_named(spec.canonical_unit)
+    stored = _canonical(kind)
     probe = typed(np.zeros(1), unit)
     if stored is None or probe.magnitude(stored) is not probe.magnitude(stored):
         raise _Unresolved(
@@ -575,6 +582,13 @@ def _constructed(kind: Any, storage: object, unit: Unit[Any]) -> _Cast:  # noqa:
         return value
 
     return construct
+
+
+@functools.cache
+def _canonical(kind: Any) -> Unit[Any] | None:  # noqa: ANN401 — a quantity class
+    """Return the canonical unit, where quantype stores an offset unit's numbers."""
+    spec = builtin_catalogue().quantities.get(kind.kind)
+    return None if spec is None else kind.unit_named(spec.canonical_unit)
 
 
 def _symbol(value: Quantity[Any, Any, Any]) -> str:
