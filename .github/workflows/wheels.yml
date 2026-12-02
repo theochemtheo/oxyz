@@ -52,6 +52,7 @@ jobs:
           filters: |
             build:
               - ".github/workflows/wheels.yml"
+              - "scripts/check-wheel-tags.sh"
               - "**/.cargo/**"
               - "**/Cargo.toml"
               - "Cargo.lock"
@@ -107,14 +108,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build wheel
+      # maturin builds one stable ABI per invocation, so abi3 builds apart
+      # from the version-specific 3.14t and abi3t (PEP 803) 3.15t wheels.
+      - name: Build abi3 wheel
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           target: ${{ matrix.platform.target }}
-          # abi3 from 3.12, a version-specific 3.14t wheel, and abi3t (PEP 803) from 3.15.
-          args: --release --out dist -i python3.12 python3.14t python3.15t
+          args: --release --out dist -i python3.12
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: auto
+      - name: Build free-threaded wheels
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --out dist -i python3.14t python3.15t
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          manylinux: auto
+      - name: Check wheel tags
+        run: bash scripts/check-wheel-tags.sh dist
+        shell: bash
       - name: Upload wheel
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -154,12 +166,21 @@ jobs:
         id: python-ft315
         with:
           python-version: "3.15t"
-      - name: Build wheel
+      - name: Build abi3 wheel
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist -i ${{ steps.python.outputs.python-path }} ${{ steps.python-ft314.outputs.python-path }} ${{ steps.python-ft315.outputs.python-path }}
+          args: --release --out dist -i ${{ steps.python.outputs.python-path }}
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Build free-threaded wheels
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --out dist -i ${{ steps.python-ft314.outputs.python-path }} ${{ steps.python-ft315.outputs.python-path }}
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Check wheel tags
+        run: bash scripts/check-wheel-tags.sh dist
+        shell: bash
       - name: Upload wheel
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -194,12 +215,21 @@ jobs:
         with:
           python-version: "3.15t"
           architecture: x64
-      - name: Build wheel
+      - name: Build abi3 wheel
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           target: x64
-          args: --release --out dist -i ${{ steps.python.outputs.python-path }} ${{ steps.python-ft314.outputs.python-path }} ${{ steps.python-ft315.outputs.python-path }}
+          args: --release --out dist -i ${{ steps.python.outputs.python-path }}
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Build free-threaded wheels
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          target: x64
+          args: --release --out dist -i ${{ steps.python-ft314.outputs.python-path }} ${{ steps.python-ft315.outputs.python-path }}
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Check wheel tags
+        run: bash scripts/check-wheel-tags.sh dist
+        shell: bash
       - name: Upload wheel
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
