@@ -246,15 +246,21 @@ class QuantityField(FieldType):
             from_magnitude = kind.from_magnitude
             return lambda raw, _owned: from_magnitude(raw, unit)
         system = cast("type[UnitSystem]", system)
+        from_value = kind.from_value
         if unit == system.unit_for(kind):
-            from_value = kind.from_value
             return lambda raw, _owned: from_value(raw, system)
         converted = kind[storage, system]
 
         def convert(raw: object, owned: bool) -> Quantity[Any, Any, Any]:  # noqa: FBT001 — the cast's positional signature
             value = converted(raw, unit, display=False)
-            if not owned and isinstance(value.value, np.ndarray):
-                value.value.flags.writeable = False
+            numbers = value.value
+            if owned or not isinstance(numbers, np.ndarray):
+                return value
+            # quantype keeps the array for a unit of equal scale under another name.
+            if np.may_share_memory(numbers, raw):
+                numbers = numbers.copy()
+                value = from_value(numbers, system)
+            numbers.flags.writeable = False
             return value
 
         return convert

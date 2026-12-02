@@ -1159,6 +1159,36 @@ def test_from_frame_values_are_read_only_views_or_copies(atomic_twin: Path) -> N
     assert not converted.forces.value.flags.writeable
 
 
+OTHER_ANGSTROM = Length.define_unit("other_angstrom", reference=u.angstrom)
+
+
+class OtherAngstrom(Record, units=ASE):
+    positions: Column[Length[Array, ASE]] = Column("pos", width=3, unit=OTHER_ANGSTROM)
+
+
+def test_an_equal_valued_unit_under_another_name_is_copied_from_a_frame() -> None:
+    frame = oxyz.read(MAD, 0)
+    source = frame.columns["pos"]
+    assert isinstance(source, np.ndarray)
+    r = OtherAngstrom.from_frame(frame)
+    before = r.positions.value.copy()
+    source[0, 0] += 1.0
+    np.testing.assert_array_equal(r.positions.value, before)
+    assert not r.positions.value.flags.writeable
+    assert source.flags.writeable
+
+
+def test_an_equal_valued_unit_under_another_name_is_copied_from_a_batch() -> None:
+    batch = oxyz.read_batch(MAD, slice(0, 2))
+    source = batch.columns["pos"]
+    assert isinstance(source, np.ndarray)
+    r = oxyz.RecordBatch[OtherAngstrom].from_batch(batch)
+    before = r["positions"].value.copy()
+    source[0, 0] += 1.0
+    np.testing.assert_array_equal(r["positions"].value, before)
+    assert not r["positions"].value.flags.writeable
+
+
 @pytest.mark.parametrize("units", [ASE, "atomic"])
 def test_from_frame_checks_the_dtype_in_any_file_unit(units: Any) -> None:
     frame = oxyz.read(MAD, 0)
