@@ -252,6 +252,8 @@ class QuantityField(FieldType):
         if unit == system.unit_for(kind):
             return lambda raw, _owned: from_value(raw, system)
         converted = kind[storage, system]
+        # quantype refuses a conversion factor beyond float64 on any value.
+        converted(_zero(storage), unit, display=False)
 
         def convert(raw: object, owned: bool) -> Quantity[Any, Any, Any]:  # noqa: FBT001 — the cast's positional signature
             value = converted(raw, unit, display=False)
@@ -574,6 +576,7 @@ def _constructed(
     """
     typed = kind[storage]
     if storage is float:
+        typed(0.0, unit)  # quantype checks the conversion here, not mid-read
         return lambda raw, _owned: typed(raw, unit)
     probe = typed(np.zeros(1), unit)
     if stored is None or probe.magnitude(stored) is not probe.magnitude(stored):
@@ -595,6 +598,10 @@ def _constructed(
         return value
 
     return construct
+
+
+def _zero(storage: object) -> object:
+    return 0.0 if storage is float else np.zeros(1)
 
 
 def _stored_in(kind: Any, unit: Unit[Any]) -> Unit[Any] | None:  # noqa: ANN401 — a quantity class

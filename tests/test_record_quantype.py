@@ -1945,3 +1945,23 @@ def test_a_batch_cast_that_cannot_be_chosen_fails_before_reading(
     with pytest.raises(SchemaError, match=r"Scored\.score: ") as e:
         oxyz.read_batch(unparseable(tmp_path), record=batch_of(cls))
     assert (e.value.name, e.value.frame_index) == ("score", None)
+
+
+HUGE = Length.define_unit("huge", reference=u.angstrom, scale=1e308)
+
+
+@pytest.mark.parametrize(
+    ("annotation", "spec"),
+    [
+        (Column[Length[Array, Atomic]], Column("pos", width=3, unit=HUGE)),
+        (Meta[Length[float, Atomic]], Meta("size", unit=HUGE)),
+    ],
+    ids=["column", "metadata"],
+)
+def test_a_conversion_factor_beyond_float64_fails_before_reading(
+    tmp_path: Path, annotation: object, spec: Any
+) -> None:
+    huge = record("Huge", annotation, spec)
+    with pytest.raises(SchemaError, match=r"^Huge\.energy: .*precision") as e:
+        oxyz.iread(unparseable(tmp_path), record=huge)
+    assert (e.value.name, e.value.frame_index) == (spec.key, None)
