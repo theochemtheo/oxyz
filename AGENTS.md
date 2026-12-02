@@ -100,3 +100,7 @@ supersession convention. Private notes are not required onboarding material.
   ([format](docs/development/documentation.md#changelog-source)).
 - Rebase onto `origin/main` before opening the PR — the ruleset blocks
   branches that are behind.
+- Pull request and issue bodies keep each paragraph and list item on one line.
+  GitHub renders their line breaks as typed, so a body wrapped at 80 columns
+  looks ragged on the site. Follow the
+  [template](.github/pull_request_template.md) even when passing `--body`.
