@@ -144,7 +144,6 @@ def pytest_sessionstart() -> None:
                 f"{loaded.name} in {loaded.parent} is older than {newer.name} but "
                 "this interpreter loads it first, so the tests may not run the "
                 "latest Rust build. Editable installs for several Pythons share "
-                "this directory; give each Python its own checkout (git worktree) "
-                "or a non-editable install (uv sync --no-editable)."
+                "this directory; give each Python its own checkout (git worktree)."
             )
             raise pytest.UsageError(msg)
