@@ -36,21 +36,31 @@ def _public(name: str) -> bool:
     return not name.startswith("_") or (name.startswith("__") and name.endswith("__"))
 
 
+def _function(member: object) -> object:
+    if isinstance(member, (classmethod, staticmethod)):
+        return member.__func__
+    if isinstance(member, property):
+        return member.fget
+    return member
+
+
 def _annotated(owner: str, obj: object) -> Iterator[tuple[str, object]]:
-    """Yield `obj` and, for a class, each public method it defines."""
+    """Yield `obj` and, for a class, each public method it has from oxyz."""
     if inspect.isfunction(obj):
         yield owner, obj
         return
     if not isinstance(obj, type):
         return
     yield owner, obj
-    for name, member in vars(obj).items():
-        found = member
-        if isinstance(member, (classmethod, staticmethod)):
-            found = member.__func__
-        elif isinstance(member, property):
-            found = member.fget
-        if _public(name) and inspect.isfunction(found):
+    seen: set[str] = set()
+    for base in obj.__mro__:
+        if not base.__module__.startswith("oxyz"):
+            continue
+        for name, member in vars(base).items():
+            found = _function(member)
+            if name in seen or not _public(name) or not inspect.isfunction(found):
+                continue
+            seen.add(name)
             yield f"{owner}.{name}", found
 
 
@@ -65,24 +75,7 @@ def _surface(module: Any, names: object) -> list[tuple[str, object]]:
 CORE = _surface(oxyz, oxyz.__all__)
 
 
-# A string annotation cannot see its class's own type parameters.
-CLASS_TYPE_PARAMETERS = {"oxyz.RecordBatch.__iter__"}
-
-
-@pytest.mark.parametrize(
-    ("name", "obj"),
-    [
-        pytest.param(
-            name,
-            obj,
-            id=name,
-            marks=[pytest.mark.xfail(raises=NameError, strict=True)]
-            if name in CLASS_TYPE_PARAMETERS
-            else [],
-        )
-        for name, obj in CORE
-    ],
-)
+@pytest.mark.parametrize(("name", "obj"), CORE, ids=[name for name, _ in CORE])
 def test_public_annotations_resolve(name: str, obj: object) -> None:
     typing.get_type_hints(obj)
 
@@ -103,9 +96,8 @@ import importlib.util, sys, typing
 spec = importlib.util.spec_from_file_location("hints", sys.argv[1])
 hints = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hints)
-for name, obj in hints.CORE:
-    if name not in hints.CLASS_TYPE_PARAMETERS:
-        typing.get_type_hints(obj)
+for _, obj in hints.CORE:
+    typing.get_type_hints(obj)
 print(sorted(m for m in ("ase", "quantype", "torch") if m in sys.modules))
 """
     done = subprocess.run(

@@ -1,13 +1,9 @@
 """Lookup by name across columns, then metadata; a name on both is an error."""
 
-from __future__ import annotations
-
-from typing import TYPE_CHECKING, overload
+from collections.abc import Mapping
+from typing import overload
 
 from oxyz._rust import OxyzError
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
 
 
 class AmbiguousNameError(OxyzError):

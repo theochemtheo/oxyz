@@ -535,7 +535,8 @@ class RecordBatch[R: Record](FrameLayout, metaclass=RecordBatchMeta):
             **values,
         )
 
-    def __iter__(self) -> Iterator[R]:
+    # Its own type parameter, as a string annotation cannot see the class's `R`.
+    def __iter__[T: Record](self: RecordBatch[T]) -> Iterator[T]:
         """Yield each frame's record in turn, as `batch[i]` would."""
         for i in range(self.n_frames):
             yield self._row(i)
