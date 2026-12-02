@@ -139,6 +139,9 @@ ignore = [
     "RUF105",  # `noqa` is kept over Ruff's own suppression syntax
     "RUF201",  # rule codes are kept in selectors; the comments name them
     "S4",      # import-level warnings; the call-site S rules cover actual use
+    "TC001",   # annotation-only imports run, so typing.get_type_hints resolves them
+    "TC002",   # ditto, for third-party packages; optional ones stay behind lazy aliases
+    "TC003",   # ditto, for the standard library
 ]
 
 [tool.ruff.lint.pylint]

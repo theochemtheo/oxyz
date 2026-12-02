@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = ["types"]
+
 import io
 import os
 from collections.abc import Iterable
+from types import TracebackType
 from typing import TYPE_CHECKING, Self, cast
 
 import numpy as np
@@ -14,10 +17,12 @@ from oxyz._convert import FieldError
 from oxyz._frames import ColumnValues, Compression, Frame, MetadataValue
 
 if TYPE_CHECKING:
-    from types import TracebackType
+    from _typeshed import SupportsWrite as _SupportsWrite
+    from ase import Atoms as _Atoms
 
-    from _typeshed import SupportsWrite
-    from ase import Atoms
+# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
+type SupportsWrite[T] = _SupportsWrite[T]
+type Atoms = _Atoms
 
 # A single item `write` and `Writer.write` accept. A `type` statement keeps
 # ase unimported and has no docstring slot.

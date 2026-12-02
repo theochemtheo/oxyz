@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-__lazy_modules__ = ["json", "tomllib", "yaml"]
+__lazy_modules__ = ["collections.abc", "json", "oxyz._remote", "tomllib", "yaml"]
 
 import json
 import tomllib
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, overload
@@ -12,6 +13,7 @@ import yaml
 
 from oxyz import _html, _summary
 from oxyz._lookup import NameLookup
+from oxyz._remote import StorageOptions
 from oxyz._schema import (
     KIND_TO_LETTER,
     LETTER_TO_KIND,
@@ -21,10 +23,10 @@ from oxyz._schema import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from oxyz._frames import Compression as _Compression
 
-    from oxyz._frames import Compression
-    from oxyz._remote import StorageOptions
+# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
+type Compression = _Compression
 
 # Whether a schema validates (reports) or projects (reshapes each frame).
 Mode = Literal["validate", "project"]

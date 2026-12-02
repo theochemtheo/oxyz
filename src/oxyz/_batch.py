@@ -1,6 +1,15 @@
 from __future__ import annotations
 
+__lazy_modules__ = [
+    "collections.abc",
+    "oxyz._schema_match",
+    "oxyz._schema_spec",
+    "pathlib",
+]
+
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 import numpy as np
@@ -18,16 +27,21 @@ from oxyz._frames import (
     _require_schema_for_mode,
 )
 from oxyz._lookup import NameLookup
+from oxyz._schema_match import Conformance
+from oxyz._schema_spec import FrameRule, Mode, SchemaSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping, Sequence
-    from pathlib import Path
+    from oxyz._record import Record as _Record
+    from oxyz._record_batch import RecordBatch as _RecordBatch
+    from oxyz._record_bind import Binding as _Binding
+    from oxyz._rust import ProjectedBatch as _ProjectedBatch
+    from oxyz._rust import ProjectionPlan as _ProjectionPlan
 
-    from oxyz._record_batch import RecordBatch
-    from oxyz._record_bind import Binding
-    from oxyz._rust import ProjectedBatch, ProjectionPlan
-    from oxyz._schema_match import Conformance
-    from oxyz._schema_spec import FrameRule, Mode, SchemaSpec
+# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
+type RecordBatch[R: _Record] = _RecordBatch[R]
+type Binding = _Binding
+type ProjectedBatch = _ProjectedBatch
+type ProjectionPlan = _ProjectionPlan
 
 MemoryScaling = Literal["n_atoms", "n_atoms_x_density"]
 """How `iread_batch`'s `memory_scales_with` weighs a frame for balanced-bin

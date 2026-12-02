@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = ["collections.abc", "oxyz._schema_spec"]
+
 import functools
 import operator
 import types
 import typing
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import InitVar, dataclass
 from typing import (
     TYPE_CHECKING,
@@ -24,6 +27,7 @@ import numpy.typing as npt
 
 from oxyz import _html, _summary
 from oxyz._batch import (
+    Batch,
     FrameLayout,
     frame_rows,
     gather_rows,
@@ -32,23 +36,23 @@ from oxyz._batch import (
     slice_rows,
 )
 from oxyz._record import (
+    Column,
     FieldSpec,
+    Meta,
     Record,
     _namespace_annotations,
     resolve_hints,
     slotted_dataclass,
     spec_of,
 )
-from oxyz._record_union import members_of, union_plan
+from oxyz._record_union import UnionPlan, members_of, union_plan
+from oxyz._schema_spec import SchemaSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from oxyz._record_fields import FieldType as _FieldType
 
-    from oxyz._batch import Batch
-    from oxyz._record import Column, Meta
-    from oxyz._record_fields import FieldType
-    from oxyz._record_union import UnionPlan
-    from oxyz._schema_spec import SchemaSpec
+# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
+type FieldType = _FieldType
 
 _BASE_FIELDS = ("offsets", "frame_indices", "_present", "_tags")
 

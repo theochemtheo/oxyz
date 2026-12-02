@@ -1,20 +1,25 @@
 from __future__ import annotations
 
+__lazy_modules__ = ["numpy", "pathlib"]
+
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 from typing import TYPE_CHECKING
+
+import numpy as np
 
 from oxyz import _html, _remote, _rust, _summary
 from oxyz._lookup import NameLookup
 from oxyz._stats import AtomCountStats
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from oxyz._frames import Compression as _Compression
+    from oxyz._schema_spec import SchemaSpec as _SchemaSpec
 
-    import numpy as np
-
-    from oxyz._frames import Compression
-    from oxyz._schema_spec import SchemaSpec
+# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
+type Compression = _Compression
+type SchemaSpec = _SchemaSpec
 
 
 class Kind(StrEnum):

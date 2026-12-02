@@ -36,6 +36,12 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `from_file`/`to_file` and `oxyz scan --emit-schema`/`oxyz freeze` used the
   locale encoding, so on Windows a YAML schema naming a non-ASCII field could
   fail to write, or be misread on another platform.
+- `typing.get_type_hints` resolves the annotations of oxyz's public functions,
+  classes and methods, and of the `oxyz.ase`, `oxyz.metatomic` and
+  `oxyz.torch_sim` readers. It raised `NameError` for most of them, `read`
+  included. Resolving them imports no optional package. `RecordBatch.__iter__`
+  is the exception: a string annotation cannot see its class's own type
+  parameter.
 
 ## [1.5.0] - 2026-11-27
 

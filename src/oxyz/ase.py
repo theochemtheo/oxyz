@@ -7,9 +7,20 @@ metadata is accepted; the README lists the rest.
 
 from __future__ import annotations
 
-__lazy_modules__ = ["ase", "ase.constraints", "ase.io.extxyz"]
+__lazy_modules__ = [
+    "ase",
+    "ase.constraints",
+    "ase.io.extxyz",
+    "collections.abc",
+    "oxyz._remote",
+    "oxyz._schema_match",
+    "oxyz._schema_spec",
+    "pathlib",
+]
 
-from typing import TYPE_CHECKING, overload
+from collections.abc import Iterator
+from pathlib import Path
+from typing import overload
 
 import numpy as np
 
@@ -22,16 +33,11 @@ from oxyz._frames import (
     _require_schema_for_mode,
 )
 from oxyz._optional import require
+from oxyz._remote import StorageOptions
 from oxyz._rust import OxyzError
+from oxyz._schema_match import Conformance
+from oxyz._schema_spec import Mode, SchemaSpec
 from oxyz._select import frames_for_read, nth_frame, parse_index, sliced_frames
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from pathlib import Path
-
-    from oxyz._remote import StorageOptions
-    from oxyz._schema_match import Conformance
-    from oxyz._schema_spec import Mode, SchemaSpec
 
 require(
     ("ase",),

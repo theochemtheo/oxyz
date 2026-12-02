@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+__lazy_modules__ = ["collections.abc", "oxyz._schema_spec"]
+
 import copy
 import dataclasses
 import sys
 import typing
+from collections.abc import Mapping
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -19,14 +22,17 @@ from typing import (
 import numpy as np
 
 from oxyz import _html, _summary
+from oxyz._schema_spec import Absent, ColumnRule, MetadataRule, SchemaSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from oxyz._frames import Frame as _Frame
+    from oxyz._record_fields import FieldType as _FieldType
+    from oxyz._record_union import UnionPlan as _UnionPlan
 
-    from oxyz._frames import Frame
-    from oxyz._record_fields import FieldType
-    from oxyz._record_union import UnionPlan
-    from oxyz._schema_spec import Absent, ColumnRule, MetadataRule, SchemaSpec
+# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
+type FieldType = _FieldType
+type Frame = _Frame
+type UnionPlan = _UnionPlan
 
 type Fill = float | int | bool | str
 

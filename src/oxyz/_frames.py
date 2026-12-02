@@ -1,25 +1,40 @@
 from __future__ import annotations
 
+__lazy_modules__ = [
+    "collections.abc",
+    "oxyz._record",
+    "oxyz._schema_match",
+    "oxyz._schema_spec",
+    "pathlib",
+]
+
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast, overload
 
 import numpy as np
 
 from oxyz import _convert, _html, _remote, _rust, _summary
 from oxyz._lookup import NameLookup
+from oxyz._record import Record
+from oxyz._schema_match import CompiledSpec, Conformance
+from oxyz._schema_spec import Mode, SchemaSpec
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Sequence
-    from pathlib import Path
+    from ase import Atoms as _Atoms
+    from typing_extensions import TypeForm as _TypeForm
 
-    from ase import Atoms
-    from typing_extensions import TypeForm
+    from oxyz._record_bind import Binding as _Binding
+    from oxyz._rust import ProjectedFrame as _ProjectedFrame
+    from oxyz._rust import ProjectionPlan as _ProjectionPlan
 
-    from oxyz._record import Record
-    from oxyz._record_bind import Binding
-    from oxyz._rust import ProjectedFrame, ProjectionPlan
-    from oxyz._schema_match import CompiledSpec, Conformance
-    from oxyz._schema_spec import Mode, SchemaSpec
+# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
+type Atoms = _Atoms
+type TypeForm[T] = _TypeForm[T]
+type Binding = _Binding
+type ProjectedFrame = _ProjectedFrame
+type ProjectionPlan = _ProjectionPlan
 
 ColumnValues = np.ndarray | list[str] | list[list[str]]
 """A per-atom column's values: an array for numeric/bool data, `list[str]` for
