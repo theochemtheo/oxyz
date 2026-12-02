@@ -229,6 +229,8 @@ def test_every_specifier_takes_a_unit() -> None:
     assert Column().unit is None
 
 
+type InnerHartree = Annotated[Energy[float, ASE], u.hartree]
+
 DEFINITION_ERRORS = [
     (
         "unit-twice",
@@ -275,6 +277,24 @@ DEFINITION_ERRORS = [
     ),
     ("not-a-quantity", "e: Meta[Unit] = Meta()", "e", "not a quantity type"),
     ("unit-type", "e: Meta[Energy[float]] = Meta(unit=3)", "e", "unit 3 is not"),
+    (
+        "unit-inside-specifier",
+        "e: Meta[Annotated[Energy[float, ASE], u.hartree]] = Meta()",
+        "e",
+        r"a unit inside Meta\[\.\.\.\] is not read; write Annotated\[Meta",
+    ),
+    (
+        "unit-inside-optional",
+        "e: Meta[Annotated[Energy[float], u.hartree] | None] = Meta()",
+        "e",
+        r"a unit inside Meta\[",
+    ),
+    (
+        "unit-inside-alias",
+        "e: Meta[InnerHartree] = Meta()",
+        "e",
+        r"a unit inside Meta\[",
+    ),
     ("fill", 'e: Meta[Energy[float]] = Meta(fill="x")', "e", "fill 'x'"),
 ]
 

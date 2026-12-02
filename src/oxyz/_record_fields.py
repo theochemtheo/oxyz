@@ -487,6 +487,12 @@ def field_type(annotation: object, spec: FieldSpec[Any]) -> FieldType:
             f"the class of its specifier"
         )
     (value,) = get_args(annotation)
+    if _holds_unit(value):
+        name = type(spec).__name__
+        raise TypeError(
+            f"a unit inside {name}[...] is not read; write "
+            f"Annotated[{name}[...], unit] or {name}(unit=...)"
+        )
     value, optional = _strip_none(_bare(value))
     if _from_quantype(value):
         from oxyz._record_quantype import quantity_field
@@ -510,6 +516,21 @@ def field_type(annotation: object, spec: FieldSpec[Any]) -> FieldType:
         optional=optional,
         layout=spec.layout,
     )
+
+
+def _holds_unit(value: object) -> bool:
+    """Whether a value type carries a unit in `Annotated`, at any depth of `| None`."""
+    bare, metadata = unwrap(value)
+    if any(is_unit(item) for item in metadata):
+        return True
+    return get_origin(bare) in {Union, types.UnionType} and any(
+        _holds_unit(member) for member in get_args(bare)
+    )
+
+
+def is_unit(item: object) -> bool:
+    """Whether `item` is a quantype `Unit`, without importing quantype."""
+    return _derives(type(item), "Unit")
 
 
 def _from_quantype(value: object) -> bool:

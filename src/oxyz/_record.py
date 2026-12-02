@@ -451,13 +451,9 @@ def _specifier(
 
 
 def _is_unit(item: object) -> TypeGuard[Unit[Any]]:
-    """Whether `item` is a quantype `Unit`, without importing quantype."""
-    from oxyz._record_fields import in_quantype
+    from oxyz._record_fields import is_unit
 
-    return any(
-        base.__name__ == "Unit" and in_quantype(base.__module__)
-        for base in type(item).__mro__
-    )
+    return is_unit(item)
 
 
 def check_units(units: object) -> str | None:
