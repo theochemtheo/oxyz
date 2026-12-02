@@ -22,7 +22,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read
     outputs:
       build: ${{ steps.decide.outputs.build }}
     steps:
@@ -30,16 +29,20 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # A pull request that passed already built the tree a push to main lands.
+      # A pull request compares with main through git, as test.yml's filter
+      # does; a push to main, with the commit before it, since the pull request
+      # that passed already built the tree it lands.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
         continue-on-error: true
         with:
-          base: ${{ github.ref }}
+          base: ${{ github.event_name == 'pull_request' && github.event.repository.default_branch || github.ref }}
+          token: ""
           filters: |
             build:
               - ".github/workflows/wheels.yml"
+              - ".cargo/**"
               - "**/Cargo.toml"
               - "Cargo.lock"
               - "crates/**"
@@ -47,6 +50,7 @@ jobs:
               - "rust-toolchain.toml"
             environment:
               - ".github/workflows/wheels.yml"
+              - ".cargo/**"
               - "**/Cargo.toml"
               - "Cargo.lock"
               - "pyproject.toml"
@@ -58,14 +62,12 @@ jobs:
           BUILD: ${{ steps.filter.outputs.build }}
           ENVIRONMENT: ${{ steps.filter.outputs.environment }}
           FILTER_OUTCOME: ${{ steps.filter.outcome }}
-          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           build=true
-          # A failed comparison builds everything, as does a pull request too
-          # large for GitHub to list all its files (3,000) to the filter.
+          # A failed comparison builds everything.
           if [ "$FILTER_OUTCOME" = success ]; then
             case "$EVENT:$REF" in
-              pull_request:*) [ "${CHANGED_FILES:-0}" -gt 3000 ] || build="$BUILD" ;;
+              pull_request:*) build="$BUILD" ;;
               push:refs/heads/main) build="$ENVIRONMENT" ;;
             esac
           fi

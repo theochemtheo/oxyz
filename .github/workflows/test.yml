@@ -13,8 +13,11 @@ on:
 
 permissions: {}
 
+# A pull request's new push cancels its last run. Other runs get groups of
+# their own: a group keeps one pending run, so a queued cache refresh on main
+# could otherwise be replaced by a later push that skips the suites.
 concurrency:
-  group: test-${{ github.ref }}
+  group: test-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -23,14 +26,25 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read
     outputs:
       code: ${{ steps.decide.outputs.code }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Compared with main through git, not with the pull request's base through
+      # the API: a stacked pull request retargeted to main keeps its head checks,
+      # so a skip must not depend on the base. git also lists every file, where
+      # the API stops at 3,000.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         if: github.event_name == 'pull_request'
+        continue-on-error: true
         with:
+          base: ${{ github.event.repository.default_branch }}
+          token: ""
           predicate-quantifier: every
           # Only files nothing but lint reads. Pytest collects README.md, docs/
           # and the sources, so they stay code; test_ci_paths.py fails if an
@@ -50,11 +64,6 @@ jobs:
       # The ruleset merges only up-to-date pull requests that passed, so a push
       # to main repeats tests already run on its tree. Rerun them only when the
       # push changes the environment or cache keys.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'push'
-        with:
-          fetch-depth: 0
-          persist-credentials: false
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: environment
         if: github.event_name == 'push'
@@ -67,6 +76,7 @@ jobs:
               - '**/Cargo.toml'
               - Cargo.lock
               - rust-toolchain.toml
+              - '.cargo/**'
               - '**/*requirements*.txt'
               - '**/*requirements*.in'
               - '**/*constraints*.txt'
@@ -79,16 +89,15 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           CODE: ${{ steps.filter.outputs.code }}
+          FILTER_OUTCOME: ${{ steps.filter.outcome }}
           ENVIRONMENT: ${{ steps.environment.outputs.environment }}
           ENVIRONMENT_OUTCOME: ${{ steps.environment.outcome }}
-          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
+          # A failed comparison runs everything.
           case "$EVENT" in
-            # GitHub lists at most 3,000 of a pull request's files to the filter.
             pull_request)
-              if [ "${CHANGED_FILES:-0}" -gt 3000 ]; then code=true; else code="$CODE"; fi
+              if [ "$FILTER_OUTCOME" = success ]; then code="$CODE"; else code=true; fi
               ;;
-            # A failed comparison runs everything.
             push)
               if [ "$ENVIRONMENT_OUTCOME" = success ]; then code="$ENVIRONMENT"; else code=true; fi
               ;;
