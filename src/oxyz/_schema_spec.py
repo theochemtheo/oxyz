@@ -13,6 +13,7 @@ import yaml
 
 from oxyz import _html, _summary
 from oxyz._lookup import NameLookup
+from oxyz._optional import Deferred
 from oxyz._remote import StorageOptions
 from oxyz._schema import (
     KIND_TO_LETTER,
@@ -23,10 +24,12 @@ from oxyz._schema import (
 )
 
 if TYPE_CHECKING:
-    from oxyz._frames import Compression as _Compression
+    from oxyz import _frames
+else:
+    _frames = Deferred("oxyz._frames")
 
-# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
-type Compression = _Compression
+# Expanding an alias imports its module; defining one imports nothing.
+type Compression = _frames.Compression
 
 # Whether a schema validates (reports) or projects (reshapes each frame).
 Mode = Literal["validate", "project"]

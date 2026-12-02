@@ -11,15 +11,18 @@ import numpy as np
 
 from oxyz import _html, _remote, _rust, _summary
 from oxyz._lookup import NameLookup
+from oxyz._optional import Deferred
 from oxyz._stats import AtomCountStats
 
 if TYPE_CHECKING:
-    from oxyz._frames import Compression as _Compression
-    from oxyz._schema_spec import SchemaSpec as _SchemaSpec
+    from oxyz import _frames, _schema_spec
+else:
+    _frames = Deferred("oxyz._frames")
+    _schema_spec = Deferred("oxyz._schema_spec")
 
-# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
-type Compression = _Compression
-type SchemaSpec = _SchemaSpec
+# Expanding an alias imports its module; defining one imports nothing.
+type Compression = _frames.Compression
+type SchemaSpec = _schema_spec.SchemaSpec
 
 
 class Kind(StrEnum):

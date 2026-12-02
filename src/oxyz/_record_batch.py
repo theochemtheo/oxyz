@@ -35,6 +35,7 @@ from oxyz._batch import (
     positions,
     slice_rows,
 )
+from oxyz._optional import Deferred
 from oxyz._record import (
     Column,
     FieldSpec,
@@ -49,10 +50,12 @@ from oxyz._record_union import UnionPlan, members_of, union_plan
 from oxyz._schema_spec import SchemaSpec
 
 if TYPE_CHECKING:
-    from oxyz._record_fields import FieldType as _FieldType
+    from oxyz import _record_fields
+else:
+    _record_fields = Deferred("oxyz._record_fields")
 
-# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
-type FieldType = _FieldType
+# Expanding an alias imports its module; defining one imports nothing.
+type FieldType = _record_fields.FieldType
 
 _BASE_FIELDS = ("offsets", "frame_indices", "_present", "_tags")
 

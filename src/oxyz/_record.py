@@ -22,17 +22,20 @@ from typing import (
 import numpy as np
 
 from oxyz import _html, _summary
+from oxyz._optional import Deferred
 from oxyz._schema_spec import Absent, ColumnRule, MetadataRule, SchemaSpec
 
 if TYPE_CHECKING:
-    from oxyz._frames import Frame as _Frame
-    from oxyz._record_fields import FieldType as _FieldType
-    from oxyz._record_union import UnionPlan as _UnionPlan
+    from oxyz import _frames, _record_fields, _record_union
+else:
+    _frames = Deferred("oxyz._frames")
+    _record_fields = Deferred("oxyz._record_fields")
+    _record_union = Deferred("oxyz._record_union")
 
-# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
-type FieldType = _FieldType
-type Frame = _Frame
-type UnionPlan = _UnionPlan
+# Expanding an alias imports its module; defining one imports nothing.
+type FieldType = _record_fields.FieldType
+type Frame = _frames.Frame
+type UnionPlan = _record_union.UnionPlan
 
 type Fill = float | int | bool | str
 

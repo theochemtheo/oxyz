@@ -23,7 +23,7 @@ __lazy_modules__ = [
 
 import warnings
 from functools import partial
-from typing import overload
+from typing import Union, overload
 
 import numpy as np
 
@@ -60,8 +60,7 @@ from oxyz._torch import resolve_dtype, to_tensor
 
 __all__ = ["SystemSource", "ToSystemError", "iread", "read"]
 
-# A TorchScript class takes no `|` at run time; the alias is evaluated lazily.
-type _Systems = System | list[System]
+type _Systems = Union[System, list[System]]  # noqa: UP007  a TorchScript class takes no `|`
 
 # systems_to_torch's warning; the parity test matches "non-zero cell vectors".
 _PBC_CELL_MISMATCH = (

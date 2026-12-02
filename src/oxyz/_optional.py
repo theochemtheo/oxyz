@@ -1,7 +1,8 @@
-"""Check optional dependencies are installed without importing them."""
+"""Check optional dependencies are installed, or defer importing a module."""
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 
 
@@ -18,3 +19,19 @@ def require(modules: tuple[str, ...], message: str) -> None:
             raise ImportError(message, name=name) from error
         if not found:
             raise ImportError(message, name=name)
+
+
+class Deferred:
+    """A module imported at its first attribute access.
+
+    Stands in for the module in a lazily evaluated type alias, so defining the
+    alias imports nothing and expanding it imports the module.
+    """
+
+    __slots__ = ("_name",)
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+
+    def __getattr__(self, attribute: str) -> object:
+        return getattr(importlib.import_module(self._name), attribute)

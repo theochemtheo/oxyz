@@ -40,6 +40,9 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   classes and methods, inherited ones included, and of the `oxyz.ase`,
   `oxyz.metatomic` and `oxyz.torch_sim` readers. It raised `NameError` for
   most of them, `read` included. Resolving them imports no optional package.
+  A type alias in a hint, such as the `SchemaSpec` that `Schema.to_spec`
+  returns, imports its module when its `__value__` is read, so an alias for
+  an optional package's type expands once that package is installed.
 
 ## [1.5.0] - 2026-11-27
 

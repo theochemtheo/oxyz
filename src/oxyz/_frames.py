@@ -17,24 +17,26 @@ import numpy as np
 
 from oxyz import _convert, _html, _remote, _rust, _summary
 from oxyz._lookup import NameLookup
+from oxyz._optional import Deferred
 from oxyz._record import Record
 from oxyz._schema_match import CompiledSpec, Conformance
 from oxyz._schema_spec import Mode, SchemaSpec
 
 if TYPE_CHECKING:
-    from ase import Atoms as _Atoms
-    from typing_extensions import TypeForm as _TypeForm
+    import ase as _ase
+    import typing_extensions as _typing_extensions
 
-    from oxyz._record_bind import Binding as _Binding
-    from oxyz._rust import ProjectedFrame as _ProjectedFrame
-    from oxyz._rust import ProjectionPlan as _ProjectionPlan
+    from oxyz import _record_bind
+    from oxyz._rust import ProjectedFrame, ProjectionPlan
+else:
+    _ase = Deferred("ase")
+    _typing_extensions = Deferred("typing_extensions")
+    _record_bind = Deferred("oxyz._record_bind")
 
-# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
-type Atoms = _Atoms
-type TypeForm[T] = _TypeForm[T]
-type Binding = _Binding
-type ProjectedFrame = _ProjectedFrame
-type ProjectionPlan = _ProjectionPlan
+# Expanding an alias imports its module; defining one imports nothing.
+type Atoms = _ase.Atoms
+type TypeForm[T] = _typing_extensions.TypeForm[T]
+type Binding = _record_bind.Binding
 
 ColumnValues = np.ndarray | list[str] | list[list[str]]
 """A per-atom column's values: an array for numeric/bool data, `list[str]` for

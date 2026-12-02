@@ -8,14 +8,14 @@ import inspect
 import subprocess
 import sys
 import typing
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeAliasType
 
 import pytest
 
 import oxyz
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 # The dependencies each converter's import guard requires.
 CONVERTERS = {
@@ -72,12 +72,56 @@ def _surface(module: Any, names: object) -> list[tuple[str, object]]:
     ]
 
 
+def _expand(hint: object, seen: set[int]) -> None:
+    """Evaluate every type alias inside `hint`, as a reader of the hint would."""
+    if id(hint) in seen:
+        return
+    seen.add(id(hint))
+    if isinstance(hint, TypeAliasType):
+        try:
+            value = hint.__value__
+        except ModuleNotFoundError as error:
+            if _installed(error.name or ""):
+                raise
+            return
+        _expand(value, seen)
+        return
+    for arg in typing.get_args(hint):
+        _expand(arg, seen)
+
+
+def _resolves(obj: object) -> None:
+    seen: set[int] = set()
+    for hint in typing.get_type_hints(obj).values():
+        _expand(hint, seen)
+
+
 CORE = _surface(oxyz, oxyz.__all__)
 
 
 @pytest.mark.parametrize(("name", "obj"), CORE, ids=[name for name, _ in CORE])
 def test_public_annotations_resolve(name: str, obj: object) -> None:
-    typing.get_type_hints(obj)
+    _resolves(obj)
+
+
+def _alias_value(hint: object) -> object:
+    while isinstance(hint, TypeAliasType):
+        hint = hint.__value__
+    return hint
+
+
+@pytest.mark.parametrize(
+    ("hint", "expected"),
+    [
+        (lambda: typing.get_type_hints(oxyz.Schema.to_spec)["return"], oxyz.SchemaSpec),
+        (lambda: typing.get_type_hints(oxyz.Record.from_frame)["frame"], oxyz.Frame),
+    ],
+    ids=["Schema.to_spec", "Record.from_frame"],
+)
+def test_an_alias_names_the_class_it_stands_for(
+    hint: Callable[[], object], expected: type
+) -> None:
+    assert _alias_value(hint()) is expected
 
 
 @pytest.mark.parametrize("module_name", sorted(CONVERTERS))
@@ -87,7 +131,7 @@ def test_converter_annotations_resolve(module_name: str) -> None:
         pytest.skip(f"requires {', '.join(missing)}")
     module = importlib.import_module(module_name)
     for _, obj in _surface(module, module.__all__):
-        typing.get_type_hints(obj)
+        _resolves(obj)
 
 
 def test_resolving_annotations_imports_no_optional_dependency() -> None:

@@ -27,21 +27,21 @@ from oxyz._frames import (
     _require_schema_for_mode,
 )
 from oxyz._lookup import NameLookup
+from oxyz._optional import Deferred
 from oxyz._schema_match import Conformance
 from oxyz._schema_spec import FrameRule, Mode, SchemaSpec
 
 if TYPE_CHECKING:
-    from oxyz._record import Record as _Record
-    from oxyz._record_batch import RecordBatch as _RecordBatch
-    from oxyz._record_bind import Binding as _Binding
-    from oxyz._rust import ProjectedBatch as _ProjectedBatch
-    from oxyz._rust import ProjectionPlan as _ProjectionPlan
+    from oxyz import _record, _record_batch, _record_bind
+    from oxyz._rust import ProjectedBatch, ProjectionPlan
+else:
+    _record = Deferred("oxyz._record")
+    _record_batch = Deferred("oxyz._record_batch")
+    _record_bind = Deferred("oxyz._record_bind")
 
-# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
-type RecordBatch[R: _Record] = _RecordBatch[R]
-type Binding = _Binding
-type ProjectedBatch = _ProjectedBatch
-type ProjectionPlan = _ProjectionPlan
+# Expanding an alias imports its module; defining one imports nothing.
+type RecordBatch[R: _record.Record] = _record_batch.RecordBatch[R]
+type Binding = _record_bind.Binding
 
 MemoryScaling = Literal["n_atoms", "n_atoms_x_density"]
 """How `iread_batch`'s `memory_scales_with` weighs a frame for balanced-bin

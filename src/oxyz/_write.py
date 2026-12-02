@@ -8,21 +8,29 @@ import io
 import os
 from collections.abc import Iterable
 from types import TracebackType
-from typing import TYPE_CHECKING, Self, cast
+from typing import TYPE_CHECKING, Protocol, Self, cast
 
 import numpy as np
 
 from oxyz import _rust
 from oxyz._convert import FieldError
 from oxyz._frames import ColumnValues, Compression, Frame, MetadataValue
+from oxyz._optional import Deferred
 
 if TYPE_CHECKING:
-    from _typeshed import SupportsWrite as _SupportsWrite
-    from ase import Atoms as _Atoms
+    import ase as _ase
+else:
+    _ase = Deferred("ase")
 
-# Evaluated lazily, so nothing optional, stub-only, cyclic or unneeded is imported.
-type SupportsWrite[T] = _SupportsWrite[T]
-type Atoms = _Atoms
+# Expanding an alias imports its module; defining one imports nothing.
+type Atoms = _ase.Atoms
+
+
+class SupportsWrite[T](Protocol):
+    """A stream whose `write` takes `T`."""
+
+    def write(self, s: T, /) -> object: ...
+
 
 # A single item `write` and `Writer.write` accept. A `type` statement keeps
 # ase unimported and has no docstring slot.
