@@ -5,33 +5,122 @@ on:
     branches:
       - main
   pull_request:
+  # Pushes to main skip tests their pull request already ran, so test main in
+  # full weekly, which also refreshes caches after a new stable Rust release.
+  schedule:
+    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 permissions: {}
 
+# A pull request's new push cancels its last run. Other runs get groups of
+# their own: a group keeps one pending run, so a queued cache refresh on main
+# could otherwise be replaced by a later push that skips the suites.
 concurrency:
-  group: test-${{ github.ref }}
+  group: test-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  zizmor:
+  changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
+    outputs:
+      code: ${{ steps.decide.outputs.code }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
+          fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
-        with:
-          version: "0.13.0"
-          cache-suffix: zizmor
-      - run: bash scripts/zizmor.sh
+      # Checks attach to the head commit and survive a retarget, so judge the
+      # head's own changes since it left main, not its merge with the current
+      # base. git also lists every file, where the API stops at 3,000.
+      - id: fork-point
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
         env:
-          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git checkout -q --detach "$HEAD_SHA"
+          fork_point=$(git merge-base "origin/$DEFAULT_BRANCH" HEAD)
+          echo "sha=$fork_point" >> "$GITHUB_OUTPUT"
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        if: steps.fork-point.outcome == 'success'
+        continue-on-error: true
+        with:
+          base: ${{ steps.fork-point.outputs.sha }}
+          token: ""
+          predicate-quantifier: every
+          # Only files nothing but lint reads. Pytest collects README.md, docs/
+          # and the sources, so they stay code; test_ci_paths.py fails if the
+          # filter skips a file pytest collects. lint's build reads the licences.
+          filters: |
+            code:
+              - '**'
+              - '!.agents/**'
+              - '!.claude/**'
+              - '!.github/ISSUE_TEMPLATE/**'
+              - '!.github/pull_request_template.md'
+              - '!.rumdl.toml'
+              - '!AGENTS.md'
+              - '!CHANGELOG.md'
+              - '!LICENSE-*'
+              - '!RELEASING.md'
+              - '!benchmarks/**'
+              - '!prek.toml'
+      # The ruleset merges only up-to-date pull requests that passed, so a push
+      # to main repeats tests already run on its tree. Rerun them only when the
+      # push changes the environment or cache keys.
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: environment
+        if: github.event_name == 'push'
+        continue-on-error: true
+        with:
+          base: ${{ github.ref }}
+          # The rust-cache and setup-uv cache keys, and the workflows.
+          filters: |
+            environment:
+              - '**/Cargo.toml'
+              - Cargo.lock
+              - '**/.cargo/**'
+              - '**/rust-toolchain'
+              - '**/rust-toolchain.toml'
+              - '**/*requirements*.txt'
+              - '**/*requirements*.in'
+              - '**/*constraints*.txt'
+              - '**/*constraints*.in'
+              - '**/pyproject.toml'
+              - '**/uv.lock'
+              - '**/*.py.lock'
+              - '.github/workflows/**'
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          CODE: ${{ steps.filter.outputs.code }}
+          FILTER_OUTCOME: ${{ steps.filter.outcome }}
+          ENVIRONMENT: ${{ steps.environment.outputs.environment }}
+          ENVIRONMENT_OUTCOME: ${{ steps.environment.outcome }}
+        run: |
+          # A failed comparison runs everything.
+          case "$EVENT" in
+            pull_request)
+              if [ "$FILTER_OUTCOME" = success ]; then code="$CODE"; else code=true; fi
+              ;;
+            push)
+              if [ "$ENVIRONMENT_OUTCOME" = success ]; then code="$ENVIRONMENT"; else code=true; fi
+              ;;
+            *) code=true ;;
+          esac
+          echo "code=$code" >> "$GITHUB_OUTPUT"
 
-  pre-push-suite:
+  # The pre-commit and pre-push hooks, less the suites the jobs below run.
+  lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -49,21 +138,31 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           key: ${{ env.IMAGE_OS }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.0"
-          cache-suffix: pre-push
+          cache-suffix: lint
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: uv sync --extra ase
       # A versioned interpreter path makes pyo3 rerun its build script when Python changes.
       - run: echo "PYO3_PYTHON=$(uv run --no-sync python -c 'import sys; print(sys._base_executable)')" >> "$GITHUB_ENV"
+      - run: uv run prek run --all-files
       - run: uv run prek run --hook-stage pre-push --all-files
+        env:
+          # ty already ran in the pre-commit stage.
+          SKIP: cargo-test,python-test,ty-check
+          GH_TOKEN: ${{ github.token }}
 
   rust:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -76,17 +175,41 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           key: ${{ env.IMAGE_OS }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # oxyz-py has no Rust tests; its test binary links the runner's libpython.
       - run: cargo test --workspace --exclude oxyz-py
 
   python:
+    # Keeps `sync`, `tier` and `pytest` out of the generated check name.
+    name: python (${{ matrix.os }}, ${{ matrix.python }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        # 3.15 waits on cp315 wheels for h5py and numexpr (via torch-sim).
-        python: ["3.12", "3.13", "3.14", "3.14t"]
+        python: ["3.12", "3.14t"]
+        # The abi3 extension is the same build on 3.12 to 3.15, so the other
+        # versions differ only in Python, which one platform covers.
+        include:
+          - os: ubuntu-latest
+            python: "3.13"
+          - os: ubuntu-latest
+            python: "3.14"
+          # torch-sim needs h5py, numexpr and ndindex, which have no cp315 wheels.
+          - os: ubuntu-latest
+            python: "3.15"
+            tier: py315
+            sync: &py315-sync "--no-default-groups --group test --group s3-test --extra ase --extra metatomic --extra s3 --extra quantype"
+            pytest: &py315-pytest "--ignore=src/oxyz/torch_sim.py --ignore=docs/guides/converters.md"
+          # One abi3t extension serves 3.15 and 3.15t; test it on both.
+          - os: ubuntu-latest
+            python: "3.15t"
+            tier: py315
+            sync: *py315-sync
+            pytest: *py315-pytest
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -99,20 +222,34 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           key: ${{ env.IMAGE_OS }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.0"
           python-version: ${{ matrix.python }}
           cache-suffix: python-full
-      - run: uv sync --extra ase
-      # Fails the run if an optional dependency is missing rather than skipping.
-      - run: uv run pytest
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - run: |
+          read -r -a sync_args <<< "$SYNC_ARGS"
+          uv sync "${sync_args[@]}"
+        shell: bash
         env:
-          OXYZ_TEST_TIER: full
+          SYNC_ARGS: ${{ matrix.sync || '--extra ase' }}
+      # The tier fails the run if an optional dependency is missing rather than skipping.
+      - run: |
+          read -r -a pytest_args <<< "$PYTEST_ARGS"
+          uv run --no-sync pytest --durations=20 "${pytest_args[@]}"
+        shell: bash
+        env:
+          PYTEST_ARGS: ${{ matrix.pytest }}
+          OXYZ_TEST_TIER: ${{ matrix.tier || 'full' }}
 
   # Built once: the tiers need no Rust toolchain and test the wheel users get.
   build-wheel:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -125,12 +262,15 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           key: ${{ env.IMAGE_OS }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.0"
           python-version: "3.12"
           cache-suffix: build-wheel
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - run: uv build --wheel --out-dir dist
+      - run: uv build --wheel --out-dir dist --python 3.15t
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: tier-wheel
@@ -138,12 +278,14 @@ jobs:
 
   # Deliberately incomplete environments, so the optional-target import guards
   # run with their dependency absent. Tiers sit on the abi3 floor, except `base`
-  # on the newest Python to check the wheel loads above it.
+  # on the newest Python to check the wheel loads above it, and the one abi3t
+  # wheel on both 3.15 and 3.15t.
   tiers:
     # Keeps `sync` out of the generated check name.
-    name: tiers (${{ matrix.tier }}, ${{ matrix.python }})
+    name: tiers (${{ matrix.tier }}, ${{ matrix.python }}, ${{ matrix.wheel || 'abi3' }})
     needs: build-wheel
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     strategy:
@@ -165,6 +307,14 @@ jobs:
           - tier: base
             python: "3.15"
             sync: ""
+          - tier: base
+            python: "3.15"
+            sync: ""
+            wheel: abi3t
+          - tier: base
+            python: "3.15t"
+            sync: ""
+            wheel: abi3t
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -174,6 +324,7 @@ jobs:
           version: "0.13.0"
           python-version: ${{ matrix.python }}
           cache-suffix: tier-${{ matrix.tier }}
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: tier-wheel
@@ -185,15 +336,21 @@ jobs:
         env:
           SYNC_ARGS: ${{ matrix.sync }}
       # --no-deps: the wheel must not pull in extras this tier omits.
-      - run: uv pip install --no-deps dist/*.whl
+      - run: |
+          # shellcheck disable=SC2086 # the pattern expands to the wheel's name
+          uv pip install --no-deps dist/$WHEEL
+        env:
+          WHEEL: ${{ matrix.wheel == 'abi3t' && '*-cp315-abi3.abi3t-*.whl' || '*-cp312-abi3-*.whl' }}
       # --no-sync keeps the installed wheel; explicit paths exclude docs examples.
-      - run: uv run --no-sync pytest tests
+      - run: uv run --no-sync pytest tests --durations=20
         env:
           OXYZ_TEST_TIER: ${{ matrix.tier }}
 
   coverage:
-    needs: [rust, python]
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       pull-requests: write
@@ -209,6 +366,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           key: tagged-target-${{ env.IMAGE_OS }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Cargo skips its marker when a build tool creates target first.
       - name: Initialize Cargo target directory
         run: |
@@ -219,11 +377,14 @@ jobs:
       - uses: taiki-e/install-action@83ac0ad63c0167e6f06796fab0fce28db1bf3db0 # v2.87.22
         with:
           tool: cargo-llvm-cov
+      # From 3.14, coverage measures branches through sys.monitoring rather
+      # than the much slower sys.settrace.
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.0"
-          python-version: "3.13"
+          python-version: "3.14"
           cache-suffix: coverage
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       # The full set: the coverage floors are calibrated against it.
       - run: uv sync --extra ase
       - run: bash scripts/coverage.sh
@@ -246,16 +407,17 @@ jobs:
   # The one required check. Every job in this file must be in `needs`: a job
   # whose dependency fails reports as skipped, which this gate counts as passing.
   test-gate:
-    needs:
-      [zizmor, pre-push-suite, rust, python, build-wheel, tiers, coverage]
+    needs: [changes, lint, rust, python, build-wheel, tiers, coverage]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require every test job to pass or be skipped
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          results="${{ join(needs.*.result, ' ') }}"
-          echo "test job results: $results"
-          for result in $results; do
+          echo "test job results: $RESULTS"
+          for result in $RESULTS; do
             case "$result" in
               success | skipped) ;;
               *)

@@ -7,6 +7,10 @@ on:
     tags:
       - "v*"
   pull_request:
+  # Pushes to main build only when the build environment changes, so a weekly
+  # build keeps the compiler cache warm for pull requests.
+  schedule:
+    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 permissions: {}
@@ -15,31 +19,83 @@ jobs:
   # Lets non-build PRs skip the matrix yet still pass `wheels-gate`.
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      build: ${{ steps.filter.outputs.build }}
+      build: ${{ steps.decide.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      # A pull request's head compares with where it left main, as in test.yml;
+      # a push to main, with the commit before it, since the pull request that
+      # passed already built the tree it lands.
+      - id: fork-point
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git checkout -q --detach "$HEAD_SHA"
+          fork_point=$(git merge-base "origin/$DEFAULT_BRANCH" HEAD)
+          echo "sha=$fork_point" >> "$GITHUB_OUTPUT"
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
+        if: steps.fork-point.outcome == 'success' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        continue-on-error: true
         with:
+          base: ${{ github.event_name == 'pull_request' && steps.fork-point.outputs.sha || github.ref }}
+          token: ""
           filters: |
             build:
               - ".github/workflows/wheels.yml"
-              - "Cargo.toml"
+              - "scripts/check-wheel-tags.sh"
+              - "**/.cargo/**"
+              - "**/Cargo.toml"
               - "Cargo.lock"
               - "crates/**"
               - "pyproject.toml"
+              - "**/rust-toolchain"
+              - "**/rust-toolchain.toml"
+            environment:
+              - ".github/workflows/wheels.yml"
+              - "**/.cargo/**"
+              - "**/Cargo.toml"
+              - "Cargo.lock"
+              - "pyproject.toml"
+              - "**/rust-toolchain"
+              - "**/rust-toolchain.toml"
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BUILD: ${{ steps.filter.outputs.build }}
+          ENVIRONMENT: ${{ steps.filter.outputs.environment }}
+          FILTER_OUTCOME: ${{ steps.filter.outcome }}
+        run: |
+          build=true
+          # A failed comparison builds everything.
+          if [ "$FILTER_OUTCOME" = success ]; then
+            case "$EVENT:$REF" in
+              pull_request:*) build="$BUILD" ;;
+              push:refs/heads/main) build="$ENVIRONMENT" ;;
+            esac
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
 
   linux:
     needs: changes
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.build == 'true' }}
+    if: needs.changes.outputs.build == 'true'
     runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      # Pull requests read main's compiler cache without adding entries of their own.
+      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
     strategy:
       fail-fast: false
       matrix:
@@ -52,14 +108,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Build wheel
+      # maturin builds one stable ABI per invocation, so abi3 builds apart
+      # from the version-specific 3.14t and abi3t (PEP 803) 3.15t wheels.
+      - name: Build abi3 wheel
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           target: ${{ matrix.platform.target }}
-          # One abi3 wheel, plus a version-specific one per free-threaded Python.
-          args: --release --out dist -i python3.12 python3.14t
+          args: --release --out dist -i python3.12
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: auto
+      - name: Build free-threaded wheels
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --out dist -i python3.14t python3.15t
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          manylinux: auto
+      - name: Check wheel tags
+        run: bash scripts/check-wheel-tags.sh dist
+        shell: bash
       - name: Upload wheel
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -68,10 +135,13 @@ jobs:
 
   macos:
     needs: changes
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.build == 'true' }}
+    if: needs.changes.outputs.build == 'true'
     runs-on: ${{ matrix.platform.runner }}
+    timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
     strategy:
       fail-fast: false
       matrix:
@@ -89,15 +159,28 @@ jobs:
         with:
           python-version: "3.12"
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        id: python-ft
+        id: python-ft314
         with:
           python-version: "3.14t"
-      - name: Build wheel
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        id: python-ft315
+        with:
+          python-version: "3.15t"
+      - name: Build abi3 wheel
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist -i ${{ steps.python.outputs.python-path }} ${{ steps.python-ft.outputs.python-path }}
+          args: --release --out dist -i ${{ steps.python.outputs.python-path }}
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Build free-threaded wheels
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --out dist -i ${{ steps.python-ft314.outputs.python-path }} ${{ steps.python-ft315.outputs.python-path }}
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Check wheel tags
+        run: bash scripts/check-wheel-tags.sh dist
+        shell: bash
       - name: Upload wheel
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -106,10 +189,13 @@ jobs:
 
   windows:
     needs: changes
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.build == 'true' }}
+    if: needs.changes.outputs.build == 'true'
     runs-on: windows-latest
+    timeout-minutes: 45
     permissions:
       contents: read
+    env:
+      SCCACHE_GHA_RW_MODE: ${{ github.ref == 'refs/heads/main' && 'READ_WRITE' || 'READ_ONLY' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,16 +206,30 @@ jobs:
           python-version: "3.13"
           architecture: x64
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
-        id: python-ft
+        id: python-ft314
         with:
           python-version: "3.14t"
           architecture: x64
-      - name: Build wheel
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        id: python-ft315
+        with:
+          python-version: "3.15t"
+          architecture: x64
+      - name: Build abi3 wheel
         uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           target: x64
-          args: --release --out dist -i ${{ steps.python.outputs.python-path }} ${{ steps.python-ft.outputs.python-path }}
+          args: --release --out dist -i ${{ steps.python.outputs.python-path }}
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Build free-threaded wheels
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          target: x64
+          args: --release --out dist -i ${{ steps.python-ft314.outputs.python-path }} ${{ steps.python-ft315.outputs.python-path }}
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - name: Check wheel tags
+        run: bash scripts/check-wheel-tags.sh dist
+        shell: bash
       - name: Upload wheel
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -138,8 +238,9 @@ jobs:
 
   sdist:
     needs: changes
-    if: ${{ github.event_name != 'pull_request' || needs.changes.outputs.build == 'true' }}
+    if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -162,6 +263,7 @@ jobs:
     needs: [changes, linux, macos, windows, sdist]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Require the wheel builds to pass or be skipped
         run: |
@@ -182,6 +284,7 @@ jobs:
   attest:
     name: Attest ${{ matrix.artifact }} (${{ matrix.subject.kind }})
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     needs: [linux, macos, windows, sdist]
     permissions:
@@ -200,6 +303,7 @@ jobs:
         subject:
           - { kind: abi3, glob: "*-abi3-*.whl" }
           - { kind: cp314t, glob: "*-cp314t-*.whl" }
+          - { kind: abi3t, glob: "*-abi3.abi3t-*.whl" }
         include:
           - artifact: wheels-sdist
             subject: { kind: sdist, glob: "*.tar.gz" }
@@ -222,6 +326,7 @@ jobs:
   prepare:
     name: Verify PyPI attestations
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: attest
     permissions:
       contents: read
@@ -255,6 +360,7 @@ jobs:
   publish:
     name: Publish to PyPI
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     needs: prepare
     environment: pypi
@@ -271,6 +377,7 @@ jobs:
   release:
     name: GitHub Release
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     needs: publish
     permissions:

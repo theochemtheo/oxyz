@@ -7,8 +7,8 @@ converter is needed.
 ## Install
 
 oxyz requires Python 3.12 or newer, and supports free-threaded CPython 3.14
-(`3.14t`) without re-enabling the GIL. The base package depends on NumPy and
-PyYAML:
+and 3.15 (`3.14t`, `3.15t`) without re-enabling the GIL. The base package
+depends on NumPy and PyYAML:
 
 === "Package"
 

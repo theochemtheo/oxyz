@@ -29,18 +29,21 @@ targets and S3 test tools. Missing extras must fail that tier's environment
 canary, not silently reduce its coverage. Documentation converter examples also
 require those extras.
 
-Wheel CI builds once, then installs that wheel into intentionally incomplete
-environments. Its sequence is:
+Wheel CI builds the abi3 wheel on 3.12 and the abi3t wheel on 3.15t, then
+installs one of them into intentionally incomplete environments. Its sequence
+is:
 
 ```sh
 uv sync --no-default-groups --group test --no-install-project
-uv pip install --no-deps dist/*.whl
+uv pip install --no-deps dist/*-cp312-abi3-*.whl
 uv run --no-sync pytest tests
 ```
 
-This assumes the built wheel is already in `dist/`. ASE-only adds `--extra ase`
-to the sync; S3-only adds `--group s3-test --extra s3`; quantype-only adds
-`--extra quantype`. Base adds none of them.
+This assumes the built wheels are already in `dist/`. The abi3t tiers, on 3.15
+and 3.15t, install `dist/*-cp315-abi3.abi3t-*.whl` instead; `dist/*.whl` names
+both wheels, which uv refuses as conflicting requirements. ASE-only adds
+`--extra ase` to the sync; S3-only adds `--group s3-test --extra s3`;
+quantype-only adds `--extra quantype`. Base adds none of them.
 `--no-install-project` prevents a checkout rebuild, `--no-deps` preserves the
 chosen tier, and `--no-sync` keeps the installed wheel when tests run. Do not
 replace the last command with ordinary `uv run pytest`: that could resynchronise
@@ -97,6 +100,17 @@ The authoritative hook commands and stages are in
 [`prek.toml`](https://github.com/theochemtheo/oxyz/blob/main/prek.toml), and CI
 platforms/interpreters/tier invocations are in
 [`test.yml`](https://github.com/theochemtheo/oxyz/blob/main/.github/workflows/test.yml).
+
+CI runs the same hooks in its `lint` job and the suites in separate jobs. A pull
+request whose head, since it left `main`, changes only files nothing but lint
+reads (the agent notes, the changelog, release notes, the issue and pull request
+templates, licences, benchmarks and lint configuration) skips the suites; a
+stacked pull request counts its parents' changes too. `tests/test_ci_paths.py`
+fails if the filter skips a file pytest collects. A push to `main` repeats only
+lint, since the ruleset merges only up-to-date pull requests that passed, unless
+it changes a lockfile, a manifest, Cargo or toolchain configuration, or a
+workflow. A weekly run tests `main` in full. Caches are saved from `main` alone,
+so pull requests share them rather than evicting them.
 
 Update the changelog for user-visible changes, keep dependency tiers isolated
 and rebase onto `origin/main` before opening a PR. None of these checks publishes

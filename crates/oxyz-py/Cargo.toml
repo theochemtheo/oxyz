@@ -20,4 +20,4 @@ oxyz-core = { path = "../oxyz-core" }
 ndarray = "0.17"
 numpy = "0.30"
 # abi3 excludes free-threaded builds, which get version-specific wheels instead.
-pyo3 = { version = "0.30", features = ["abi3-py312"] }
+pyo3 = { version = "0.30", features = ["abi3-py312", "abi3t-py315"] }

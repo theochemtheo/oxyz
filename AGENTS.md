@@ -96,6 +96,12 @@ supersession convention. Private notes are not required onboarding material.
 - `cargo clippy --workspace --all-targets --all-features -- -D warnings` clean.
 - `uv run ruff check` and `uv run ty check` clean.
 - Full Rust (`cargo test -p oxyz-core`) and Python (`uv run pytest`) suites pass.
-- User-visible changes have a CHANGELOG entry.
+- User-visible changes have a CHANGELOG entry ending with a link to the PR
+  ([format](docs/development/documentation.md#changelog-source)).
 - Rebase onto `origin/main` before opening the PR — the ruleset blocks
   branches that are behind.
+- Pull request and issue bodies keep each paragraph and list item on one line.
+  GitHub renders their line breaks as typed, so a body wrapped at 80 columns
+  looks ragged on the site. Follow the
+  [pull request](.github/pull_request_template.md) and
+  [issue](.github/ISSUE_TEMPLATE) templates even when passing `--body`.

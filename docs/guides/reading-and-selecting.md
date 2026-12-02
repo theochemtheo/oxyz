@@ -40,7 +40,7 @@ This is the local-data version of the inspection workflow in
 Use `threads=1` for serial eager parsing; the default uses available cores.
 Thread count does not change results or which parse error is reported.
 Parsing runs without the interpreter lock, so reads and writes called from
-separate Python threads overlap; on free-threaded Python (`3.14t`) the
+separate Python threads overlap; on free-threaded Python (`3.14t`, `3.15t`) the
 surrounding Python work does too.
 
 ## Choose a return type and order

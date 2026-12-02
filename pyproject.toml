@@ -1,5 +1,6 @@
 [build-system]
-requires = ["maturin>=1.8,<2"]
+# 1.14.1 stops tagging 3.14t builds abi3t when pyo3 enables both stable ABIs.
+requires = ["maturin>=1.14.1,<2"]
 build-backend = "maturin"
 
 [project]
@@ -75,7 +76,7 @@ s3-test = ["boto3>=1.35", "moto[s3]>=5", "flask", "flask-cors"]
 dev = [
     "ase>=3.28.0",
     "matplotlib>=3.10.9",
-    "maturin>=1.13.3",
+    "maturin>=1.14.1",
     "metatomic-torch",
     "mypy>=1.13",
     "obstore>=0.11",
