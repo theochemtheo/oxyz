@@ -25,19 +25,21 @@ from oxyz._schema_spec import Mode, SchemaSpec
 if TYPE_CHECKING:
     import ase as _ase
     import typing_extensions as _typing_extensions
-    from quantype.systems import UnitSystem
+    from quantype import systems as _quantype_systems
 
     from oxyz import _record_bind
     from oxyz._rust import ProjectedFrame, ProjectionPlan
 else:
+    _quantype_systems = Deferred("quantype.systems")
     _ase = Deferred("ase")
     _typing_extensions = Deferred("typing_extensions")
     _record_bind = Deferred("oxyz._record_bind")
 
 # Expanding an alias imports its module; defining one imports nothing.
 type Atoms = _ase.Atoms
-type TypeForm[T] = _typing_extensions.TypeForm[T]
 type Binding = _record_bind.Binding
+type TypeForm[T] = _typing_extensions.TypeForm[T]
+type UnitSystem = _quantype_systems.UnitSystem
 
 ColumnValues = np.ndarray | list[str] | list[list[str]]
 """A per-atom column's values: an array for numeric/bool data, `list[str]` for

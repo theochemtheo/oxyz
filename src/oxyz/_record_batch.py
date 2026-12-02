@@ -55,7 +55,7 @@ from oxyz._schema_spec import SchemaSpec
 if TYPE_CHECKING:
     from typing import Protocol
 
-    from quantype.systems import UnitSystem
+    from quantype import systems as _quantype_systems
 
     from oxyz import _record_fields
 
@@ -70,10 +70,12 @@ if TYPE_CHECKING:
         def to_numpy(self) -> B: ...
 
 else:
+    _quantype_systems = Deferred("quantype.systems")
     _record_fields = Deferred("oxyz._record_fields")
 
 # Expanding an alias imports its module; defining one imports nothing.
 type FieldType = _record_fields.FieldType
+type UnitSystem = _quantype_systems.UnitSystem
 
 _BASE_FIELDS = ("offsets", "frame_indices", "_present", "_tags")
 

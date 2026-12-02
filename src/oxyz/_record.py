@@ -28,11 +28,13 @@ from oxyz._optional import Deferred
 from oxyz._schema_spec import Absent, ColumnRule, MetadataRule, SchemaSpec
 
 if TYPE_CHECKING:
-    from quantype import Unit
-    from quantype.systems import UnitSystem
+    import quantype as _quantype
+    from quantype import systems as _quantype_systems
 
     from oxyz import _frames, _record_fields, _record_union
 else:
+    _quantype = Deferred("quantype")
+    _quantype_systems = Deferred("quantype.systems")
     _frames = Deferred("oxyz._frames")
     _record_fields = Deferred("oxyz._record_fields")
     _record_union = Deferred("oxyz._record_union")
@@ -41,10 +43,10 @@ else:
 type FieldType = _record_fields.FieldType
 type Frame = _frames.Frame
 type UnionPlan = _record_union.UnionPlan
+type UnitSystem = _quantype_systems.UnitSystem
+type _Unit = _quantype.Unit[Any]
 
 type Fill = float | int | bool | str
-# Evaluated lazily, so resolving a specifier's hints needs no quantype.
-type _Unit = Unit[Any]
 
 _RESERVED = frozenset(
     {
@@ -452,7 +454,7 @@ def _specifier(
     raise TypeError(f"{cls.__name__}.{field}: {reason}")
 
 
-def _is_unit(item: object) -> TypeGuard[Unit[Any]]:
+def _is_unit(item: object) -> TypeGuard[_Unit]:
     from oxyz._record_fields import is_unit
 
     return is_unit(item)

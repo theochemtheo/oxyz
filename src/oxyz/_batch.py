@@ -33,18 +33,20 @@ from oxyz._schema_match import Conformance
 from oxyz._schema_spec import FrameRule, Mode, SchemaSpec
 
 if TYPE_CHECKING:
-    from quantype.systems import UnitSystem
+    from quantype import systems as _quantype_systems
 
     from oxyz import _record, _record_batch, _record_bind
     from oxyz._rust import ProjectedBatch, ProjectionPlan
 else:
+    _quantype_systems = Deferred("quantype.systems")
     _record = Deferred("oxyz._record")
     _record_batch = Deferred("oxyz._record_batch")
     _record_bind = Deferred("oxyz._record_bind")
 
 # Expanding an alias imports its module; defining one imports nothing.
-type RecordBatch[R: _record.Record] = _record_batch.RecordBatch[R]
 type Binding = _record_bind.Binding
+type RecordBatch[R: _record.Record] = _record_batch.RecordBatch[R]
+type UnitSystem = _quantype_systems.UnitSystem
 
 MemoryScaling = Literal["n_atoms", "n_atoms_x_density"]
 """How `iread_batch`'s `memory_scales_with` weighs a frame for balanced-bin
