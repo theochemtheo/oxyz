@@ -46,8 +46,9 @@ id = "check-added-large-files"
 # Otherwise the hook checks only staged additions, which CI has none of.
 args = ["--enforce-all"]
 stages = ["pre-commit"]
-# Keep the selected font distributions unmodified.
-exclude = { glob = ["docs/fonts/iosevka/Iosevka-*.woff2"] }
+# Keep the selected font distributions unmodified; uv.lock grows with the
+# dependency set.
+exclude = { glob = ["docs/fonts/iosevka/Iosevka-*.woff2", "uv.lock"] }
 
 
 [[repos]]
