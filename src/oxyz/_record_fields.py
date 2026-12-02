@@ -518,11 +518,19 @@ def field_type(annotation: object, spec: FieldSpec[Any]) -> FieldType:
     )
 
 
-def _holds_unit(value: object) -> bool:
-    """Whether a value type carries a unit in `Annotated` anywhere within it."""
+def _holds_unit(value: object, expanding: frozenset[object] = frozenset()) -> bool:
+    """Whether a value type carries a unit in `Annotated` anywhere within it.
+
+    `expanding` holds the aliases being expanded, so a recursive alias ends.
+    """
+    alias = value if isinstance(value, TypeAliasType) else get_origin(value)
+    if isinstance(alias, TypeAliasType):
+        if alias in expanding:
+            return False
+        expanding |= {alias}
     bare, metadata = unwrap(value)
     return any(is_unit(item) for item in metadata) or any(
-        _holds_unit(arg) for arg in get_args(bare)
+        _holds_unit(arg, expanding) for arg in get_args(bare)
     )
 
 

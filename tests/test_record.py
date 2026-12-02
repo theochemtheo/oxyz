@@ -39,6 +39,7 @@ MAD = DATA / "mad_r2scan_sample.extxyz"
 type Array = npt.NDArray[np.float64]
 type Forces = Annotated[Column[Array], Column("REF_forces", width=3)]
 type Energy = Annotated[Meta[float | None], Meta("E", fill=0.0)]
+type Tree = str | list[Tree]
 
 
 class MaceSample(Record):
@@ -424,6 +425,7 @@ def test_an_unresolved_mixin_annotation_is_a_class_definition_error():
 
 DEFINITION_ERRORS = [
     ("unsupported", "energy: Meta[complex] = Meta()", "energy", "not a supported"),
+    ("recursive-alias", "data: Meta[Tree] = Meta()", "data", "not a supported"),
     ("plain-annotation", "energy: float = Meta()", "energy", r"is not Meta\["),
     ("mismatched", "energy: Meta[float] = Column()", "energy", r"is not Column\["),
     ("unevaluable", "energy: Meta[float, int] = Meta()", "energy", "arguments"),
