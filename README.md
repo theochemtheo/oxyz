@@ -40,8 +40,8 @@ The base runtime requires Python ≥3.12, NumPy ≥2 and PyYAML ≥6. Extras add
 (including HuggingFace), or quantity record fields respectively; optional
 libraries are imported when used.
 Wheels cover Linux, macOS and Windows, including free-threaded CPython 3.14
-(`3.14t`), on which oxyz leaves the GIL disabled. The support window follows
-[SPEC 0](https://scientific-python.org/specs/spec-0000/).
+and 3.15 (`3.14t`, `3.15t`), on which oxyz leaves the GIL disabled. The
+support window follows [SPEC 0](https://scientific-python.org/specs/spec-0000/).
 
 Installing also provides `oxyz scan`, `oxyz check` and `oxyz freeze`.
 `uvx oxyz scan PATH` runs the released CLI without a persistent installation.

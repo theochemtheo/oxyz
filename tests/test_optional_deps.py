@@ -148,6 +148,8 @@ TIERS = {
         "torch",
         "torch_sim",
     },
+    "py315": {"ase", "boto3", "metatomic", "moto", "obstore", "quantype", "torch"},
+    "py315t": {"ase", "metatomic", "quantype", "torch"},
 }
 _OPTIONAL = sorted(set().union(*TIERS.values()))
 

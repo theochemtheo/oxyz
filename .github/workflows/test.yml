@@ -178,21 +178,34 @@ jobs:
       - run: cargo test --workspace --exclude oxyz-py
 
   python:
+    # Keeps `sync`, `tier` and `pytest` out of the generated check name.
+    name: python (${{ matrix.os }}, ${{ matrix.python }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        # 3.15 waits on cp315 wheels for h5py and numexpr (via torch-sim).
         python: ["3.12", "3.14t"]
-        # The abi3 extension is the same build on 3.12 to 3.14, so the other
+        # The abi3 extension is the same build on 3.12 to 3.15, so the other
         # versions differ only in Python, which one platform covers.
         include:
           - os: ubuntu-latest
             python: "3.13"
           - os: ubuntu-latest
             python: "3.14"
+          # torch-sim needs h5py, numexpr and ndindex, which have no cp315 wheels.
+          - os: ubuntu-latest
+            python: "3.15"
+            tier: py315
+            sync: "--no-default-groups --group test --group s3-test --extra ase --extra metatomic --extra s3 --extra quantype"
+            pytest: "--ignore=src/oxyz/torch_sim.py --ignore=docs/guides/converters.md"
+          # Nor have obstore (the s3 extra) and cryptography (moto) cp315t wheels.
+          - os: ubuntu-latest
+            python: "3.15t"
+            tier: py315t
+            sync: "--no-default-groups --group test --extra ase --extra metatomic --extra quantype"
+            pytest: "--ignore=src/oxyz/torch_sim.py --ignore=docs/guides/converters.md"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -214,11 +227,20 @@ jobs:
           python-version: ${{ matrix.python }}
           cache-suffix: python-full
           save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - run: uv sync --extra ase
-      # Fails the run if an optional dependency is missing rather than skipping.
-      - run: uv run pytest --durations=20
+      - run: |
+          read -r -a sync_args <<< "$SYNC_ARGS"
+          uv sync "${sync_args[@]}"
+        shell: bash
         env:
-          OXYZ_TEST_TIER: full
+          SYNC_ARGS: ${{ matrix.sync || '--extra ase' }}
+      # The tier fails the run if an optional dependency is missing rather than skipping.
+      - run: |
+          read -r -a pytest_args <<< "$PYTEST_ARGS"
+          uv run --no-sync pytest --durations=20 "${pytest_args[@]}"
+        shell: bash
+        env:
+          PYTEST_ARGS: ${{ matrix.pytest }}
+          OXYZ_TEST_TIER: ${{ matrix.tier || 'full' }}
 
   # Built once: the tiers need no Rust toolchain and test the wheel users get.
   build-wheel:
