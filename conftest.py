@@ -1,18 +1,20 @@
-"""Collect public documentation examples without changing ordinary tests."""
+"""Collect public documentation examples and refuse a stale editable build."""
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 from doctest import ELLIPSIS, NORMALIZE_WHITESPACE
 from functools import cache
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
 
     from sybil.typing import Evaluator
 
@@ -106,3 +108,40 @@ def pytest_collect_file(
     ):
         return _document_collectors()[0](file_path, parent)
     return None
+
+
+def shadowed_build(package: Path, suffixes: Sequence[str]) -> tuple[Path, Path] | None:
+    """Return the build an interpreter loads and a newer one it shadows, if any.
+
+    `suffixes` are the interpreter's extension suffixes, in the order it tries them.
+    """
+    builds = [package / f"_rust{suffix}" for suffix in suffixes]
+    builds = [path for path in builds if path.exists()]
+    if not builds:
+        return None
+    loaded, *shadowed = builds
+    newer = [path for path in shadowed if path.stat().st_mtime > loaded.stat().st_mtime]
+    if not newer:
+        return None
+    return loaded, max(newer, key=lambda path: path.stat().st_mtime)
+
+
+def pytest_sessionstart() -> None:
+    """Stop before testing old Rust code that an editable install loads first.
+
+    Editable builds for each ABI share `src/oxyz`, and a rebuild replaces only
+    its own file, so an older build with a preferred suffix can shadow it. The
+    check finds the package without importing it.
+    """
+    spec = importlib.util.find_spec("oxyz")
+    if spec is None or not spec.submodule_search_locations:
+        return
+    for location in spec.submodule_search_locations:
+        found = shadowed_build(Path(location), EXTENSION_SUFFIXES)
+        if found is not None:
+            loaded, newer = found
+            msg = (
+                f"{loaded} predates {newer.name} but this interpreter loads it "
+                "first, so the tests would run old Rust code; delete it and rerun."
+            )
+            raise pytest.UsageError(msg)
